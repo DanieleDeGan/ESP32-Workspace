@@ -1,5 +1,82 @@
 # Stazione meteo e-ink — piano di lavoro
 
+## Aggiornamento del 2026-11-07 — misurato il sonno: 1 mA, non 44 µA, e la `v21` lo porta a 0,12
+
+**Cosa è successo dal 17/09.** La cella 1 è arrivata in fondo: tolta il
+23/10 alle 14:35 a **3266 mV** al partitore, dopo circa **61 giorni** dal
+23/08. Al suo posto, alle 14:40, è stata montata la **cella 2**, già carica
+(4219 mV). Sono due 18650 **fisicamente diverse** dello stesso acquisto
+(«3000 mAh» nominali). Il nodo non ha visto nessuna carica: le celle si
+cambiano, non si ricaricano a bordo, quindi dalle tensioni non si ricava
+la capacità. A parità di giorni in servizio la cella 2 sta 25–35 mV sotto la
+cella 1: le due scariche vanno allineate sui giorni dalla messa in servizio,
+non sulle date. Nello stesso periodo sono cambiati gli IP: l'hub è a
+`192.168.1.72`, il nodo a muro a `.73`.
+
+**Il conto non tornava.** La stima del consumo era 6,5 mAh/giorno, con 44 µA
+nel sonno. 61 giorni con una cella vera da 3000 mAh vorrebbero dire
+~45 mAh/giorno; con una 1850 rietichettata (lo dicono diverse recensioni
+della cella) ~25–36. In ogni caso da 3 a 7 volte la stima: il sospetto era
+il sonno.
+
+**La misura.** Col KAIWEETS (KM100, portata 20 mA DC, risoluzione 0,01 mA,
+±50 µA sul fondo) in serie sul positivo:
+
+- **prolunga** fatta con due JST SM-2 di scorta, uno per tipo: cella e nodo
+  restano intatti. Neri saldati fra loro, rossi nelle file 10 e 20 di una
+  breadboard;
+- **ponticello Dupont** fra le due file: si toglie solo per i 5–10 s della
+  lettura, a nodo addormentato e subito dopo un pacchetto. I picchi della
+  radio (~300 mA) brucerebbero il fusibile da 200 mA e manderebbero la scheda
+  in brownout. Col ponticello inserito il tester resta attaccato senza danno:
+  ci passa ~9 mA col WiFi acceso e ~0,11 mA nel sonno;
+- **polarità provata** in V DC prima di innestare il nodo: i JST sciolti
+  possono avere i colori invertiti.
+
+Lo schema è nella pagina «Misura del sonno»
+(<https://claude.ai/artifact/PPgVheEoUY4EFDNqSkeWAq>).
+
+| Firmware | Sonno misurato | Consumo stimato | Durata con 1850 mAh |
+|---|---|---|---|
+| `v20` | **1,00 e 1,07 mA** | ~30 mAh/giorno | ~2 mesi (la cella 1) |
+| `v21` | **0,12 e 0,12 mA** | ~8 mAh/giorno | ~6 mesi |
+
+**La causa.** Nella `v20` il VCC del modulo AHT20+BMP280 si spegneva (D3 basso
+e in hold), ma **SDA e SCL restavano alti**: il modulo si alimentava dalle
+linee I²C attraverso i suoi pull-up e i diodi di protezione dei chip. Circa
+1 mA per tutto il sonno, cioè circa l'80% del consumo del nodo. Questo
+corregge il 17/09, dove «sensori accesi nel sonno» era stato escluso
+guardando il ΔT col nodo a muro: 1 mA a 3,3 V sono 3 mW, troppo pochi per
+scaldare la scheda in modo visibile. Il carico costante da ~0,6 mA ipotizzato
+allora come seconda lettura c'era davvero, ed era ancora più grande.
+
+**La `v21`** porta SDA (GPIO6) e SCL (GPIO4) **bassi e in hold** nel sonno,
+come il VCC del modulo. Ora `gpio_deep_sleep_hold_en()` serve davvero: GPIO6
+non è un pin RTC. Al risveglio gli hold si rilasciano in `sensorPower(true)`
+prima di `Wire.begin`. Prima di dormire non si aspettano più i 300 ms di
+scarica dei condensatori: nel sonno si scaricano da soli. Caricata via OTA
+alle 18:33 nella finestra dopo un reinnesto. Dopo il caricamento: `fw` =
+`v21`, sonno acceso, intervallo 300 s, AHT e BMP presenti. Primo risveglio
+alle 18:43:58 con valori nuovi, nessun riavvio, nessun pacchetto perso. La
+`v20` resta in `firmware/MeteoNode_C3/` per un eventuale ritorno indietro.
+
+**Cosa resta.**
+
+- **0,12 mA sono ancora ~3 volte i 44 µA** della XIAO da sola. Sui 20 mA il
+  margine è ±50 µA, quindi il valore vero sta fra ~70 e ~170 µA. Per sapere
+  dove vanno serve lo shunt da 100 Ω letto sui mV, o un tester con la
+  portata µA.
+- **Per un anno servono ≤ 4 mAh/giorno.** Con il sonno a ~3 mAh/giorno, il
+  peso maggiore sono ormai i risvegli. Le leve: intervallo più lungo, veglia
+  più corta, il backoff della voce 44 del backlog.
+- **La capacità delle celle resta ignota.** La cella 1, ricaricata con un
+  tester USB dei mAh, la direbbe in un colpo solo. Il consumo reale ora è noto,
+  quindi dalla scarica della cella 2 con la `v21` si potrà ricavare anche la
+  capacità: deve durare **~3–4 volte** la cella 1.
+- Durante la misura la cella segnava 3949–3954 mV contro i 4004 di prima:
+  i contatti della breadboard. Dopo la misura la cella è tornata innestata
+  direttamente nel nodo.
+
 ## Aggiornamento del 2026-09-17 — la marea aveva un gradino a mezzanotte (hub `v76`), e la cella rallenta
 
 **La tabella della marea conteneva un falso.** `daily_marea()` toglieva a ogni

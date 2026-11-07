@@ -99,6 +99,13 @@
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v21 2026-11-07  nel sonno SDA e SCL stanno BASSI e inchiodati come il VCC
+//                   del modulo: tutti i fili del sensore a 0 V, quindi nessuna
+//                   corrente puo' passare qualunque cosa ci sia sulla basetta.
+//                   Prima restavano ingressi senza hold, e il GPIO6 non e' un
+//                   pin RTC: nessuno garantiva in che stato dormisse. E prima
+//                   di dormire non si aspettano piu' i 300 ms di scarica dei
+//                   condensatori, che nel sonno si scaricano da soli.
 //   v17 2026-09-03  `wdt_armato`/`wdt_timeout_s` in pagina, e la maschera
 //                   degli idle task LETTA dal core invece che scritta a mano.
 //                   Due correzioni alla v16, fatte prima che finisse sul nodo
@@ -171,7 +178,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v20";
+static const char FW_VERSION[] = "v21";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -729,7 +736,11 @@ static void aggiornaTrend() {
 // VDD. Il sensore resterebbe "mezzo acceso", consumando e senza resettarsi
 // pulito. Qui non cambia niente di visibile, ma e' la sequenza che servira'
 // tale e quale al deep sleep di Fase 4: meglio averla giusta da subito.
-static void sensorPower(bool on) {
+//
+// `attendi` = false solo prima del deep sleep: lassu' i condensatori del
+// modulo hanno 300 s per scaricarsi da soli, e aspettarli da svegli costava
+// 300 ms di CPU accesa su una veglia da ~680.
+static void sensorPower(bool on, bool attendi = true) {
   if (on) {
     // Se veniamo da un deep sleep questo pin e' ancora INCHIODATO basso
     // dall'hold messo in vaiADormire(). Finche' non lo si rilascia,
@@ -745,6 +756,11 @@ static void sensorPower(bool on) {
     // credibile di tutte.
     gpio_hold_dis((gpio_num_t)PIN_BATTERY);
 #endif
+    // E per SDA e SCL, inchiodati bassi anche loro da v21: con l'hold ancora
+    // su, Wire.begin() non li riconfigura e il bus resta a zero -- nessun
+    // sensore risponde, e di nuovo sembra una saldatura.
+    gpio_hold_dis((gpio_num_t)PIN_SDA);
+    gpio_hold_dis((gpio_num_t)PIN_SCL);
     gpio_deep_sleep_hold_dis();
     pinMode(PIN_SENSOR_PWR, OUTPUT);
     digitalWrite(PIN_SENSOR_PWR, HIGH);
@@ -761,7 +777,7 @@ static void sensorPower(bool on) {
     pinMode(PIN_SCL, INPUT);
     pinMode(PIN_SENSOR_PWR, OUTPUT);
     digitalWrite(PIN_SENSOR_PWR, LOW);
-    delay(SENSOR_OFF_MS);
+    if (attendi) delay(SENSOR_OFF_MS);
   }
   s_powered = on;
 }
@@ -1514,7 +1530,19 @@ static void vaiADormire() {
                 (unsigned long)s_wakeOk, (unsigned)s_rtcChannel);
   Serial.flush();   // con la CDC il log si butta se nessuno legge: qui si aspetta
 
-  sensorPower(false);   // giu' il VDD del sensore prima di spegnere tutto
+  sensorPower(false, false);   // giu' il VDD del sensore prima di spegnere tutto
+
+  // Poi anche SDA e SCL a zero, e solo DOPO il VCC: con il modulo ancora
+  // acceso, un pin basso tirerebbe corrente dai suoi pull-up. Lasciati come
+  // ingressi (fino a v20) il loro stato nel sonno non lo garantiva nessuno --
+  // il GPIO6 non e' un pin RTC -- e un pull-up interno che si riattiva spinge
+  // corrente nei pull-up della basetta e da li' nel VCC del modulo, che e' a
+  // 0 V. Con tutti e tre i fili bassi non c'e' differenza di potenziale da
+  // nessuna parte, qualunque cosa ci sia sulla basetta.
+  pinMode(PIN_SDA, OUTPUT);
+  digitalWrite(PIN_SDA, LOW);
+  pinMode(PIN_SCL, OUTPUT);
+  digitalWrite(PIN_SCL, LOW);
 
   // ...e ora inchiodalo li'. Entrando nel deep sleep un GPIO perde il suo
   // stato di uscita e torna flottante: il modulo del sensore resta "mezzo
@@ -1531,9 +1559,12 @@ static void vaiADormire() {
   // Il pin e' stato scelto RTC-capable apposta (GPIO5 sulla XIAO C3, GPIO26
   // sull'ESP32 classico): l'hold di un RTC GPIO lo tiene il dominio RTC, che
   // nel deep sleep resta alimentato. gpio_deep_sleep_hold_en() e' la
-  // controparte per i pin digitali normali - qui non serve, ma tiene la
-  // coppia esplicita e simmetrica al rilascio in sensorPower(true).
+  // controparte per i pin digitali normali, e da v21 serve davvero: SDA e'
+  // il GPIO6, che RTC non e'. Il rilascio di tutti e tre sta in
+  // sensorPower(true).
   gpio_hold_en((gpio_num_t)PIN_SENSOR_PWR);
+  gpio_hold_en((gpio_num_t)PIN_SDA);
+  gpio_hold_en((gpio_num_t)PIN_SCL);
   gpio_deep_sleep_hold_en();
 
   // La radio va SMONTATA esplicitamente, non lasciata accesa a

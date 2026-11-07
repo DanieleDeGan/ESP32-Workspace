@@ -66,6 +66,17 @@ nodo e guardia della `Serial` si scelgono a compile-time dal tipo di chip.
 - **Il VCC del sensore passa da un GPIO** apposta: permette un power-cycle vero
   del modulo quando smette di rispondere (`sensorPower()`), ed è la stessa
   sequenza che serve al deep sleep — si spegne il sensore prima di dormire.
+  - **Spegnere il VCC non basta: anche SDA e SCL vanno a 0 V.** Fino alla
+    `v20` le linee I²C restavano alte nel sonno e il modulo si alimentava da
+    lì, attraverso i suoi pull-up: **1,00–1,07 mA misurati** nel sonno contro i
+    44 µA attesi, e una cella durava ~2 mesi invece di ~6. Dalla `v21`
+    (2026-11-07) SDA e SCL sono **bassi e in hold** come il VCC, e il sonno
+    misura **0,12 mA**. GPIO6 non è un pin RTC, quindi qui
+    `gpio_deep_sleep_hold_en()` è obbligatorio, e al risveglio
+    `sensorPower(true)` rilascia gli hold prima di `Wire.begin`. Il sintomo non
+    si vede nei dati: il modulo così alimentato scalda troppo poco per
+    spostare la temperatura, e si legge solo dalla batteria che dura poco.
+    Misura e montaggio in `docs/Stazione-Meteo.md`, voce del 2026-11-07.
 - **Niente microSD**: lo storico 24 h (720 slot da 2 min, ~4,3 kB) vive in RAM e
   si azzera ad ogni riavvio. I grafici storici veri stanno sull'hub, che riceve
   i DATA e li scrive su card — oggi è `projects/MeteoHub_S3/` (fino al
