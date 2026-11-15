@@ -190,7 +190,11 @@
 // fatto del byte basso del 3583 e di quello alto del 3584: una riga in piu'
 // nel CSV, con la pressione del campione prima, 255 "persi" e un "riavvio"
 // che non erano mai successi. Vedi LinkPeer::onReceive().
-static const char FW_VERSION[] = "v81";
+// v82 (2026-11-15) — `canale_cambiato` nel diario: il canale dell'AP che si
+// sposta (e con lui quello dell'ESP-NOW), con RSSI e da quanto era caduto il
+// WiFi. Il 15/11 il router e' passato da 13 a 6 e l'unico segno era il campo
+// `canale` diverso fra due letture di /api/stato. Vedi diarioCanale().
+static const char FW_VERSION[] = "v82";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -2919,6 +2923,49 @@ static void diarioNodi()
   }
 }
 
+// Il canale dell'AP che cambia. Il canale ESP-NOW e' quello dell'AP
+// (ESPNOW_LINK_CHANNEL_CURRENT), quindi quando il router si sposta l'hub lo
+// segue da solo -- e il nodo a batteria, che dorme senza WiFi, deve
+// ritrovarlo con la sua ricerca. E' l'evento che ad agosto costava cinque
+// consegne di fila, e fino alla v81 non lasciava traccia: il 15/11/2026 il
+// canale e' passato da 13 a 6 e si e' saputo solo che era successo fra la
+// lettura del mattino e quella della sera.
+//
+// Si guarda ogni 5 s e solo a WiFi connesso: da disconnesso WiFi.channel()
+// non e' quello di un AP. Il primo valore dopo il boot fa da riferimento e
+// non si scrive (non e' una transizione). Se l'orario non e' ancora
+// registrabile il riferimento NON avanza, cosi' il cambio si scrive appena
+// l'orologio e' vero invece di andare perso.
+static uint32_t s_wifiPersoMs = 0;   // ultimo istante in cui il WiFi e' caduto
+
+static void diarioCanale()
+{
+  static uint8_t  s_canale = 0;
+  static uint32_t s_ultimoMs = 0;
+  static uint32_t s_persoVisto = 0;   // s_wifiPersoMs gia' raccontato
+  if (millis() - s_ultimoMs < 5000) return;
+  s_ultimoMs = millis();
+
+  if (!net_isConnected()) return;
+  const uint8_t c = net_channel();
+  if (c == 0) return;
+  if (s_canale == 0) { s_canale = c; s_persoVisto = s_wifiPersoMs; return; }
+  if (c == s_canale || !orario_registrabile()) return;
+
+  char buf[96];
+  if (s_wifiPersoMs != s_persoVisto) {
+    snprintf(buf, sizeof(buf), "da %u a %u, RSSI %d dBm, WiFi caduto %lu s fa",
+             (unsigned)s_canale, (unsigned)c, (int)net_rssi(),
+             (unsigned long)((millis() - s_wifiPersoMs) / 1000));
+  } else {
+    snprintf(buf, sizeof(buf), "da %u a %u, RSSI %d dBm, senza disconnessione vista",
+             (unsigned)s_canale, (unsigned)c, (int)net_rssi());
+  }
+  s_persoVisto = s_wifiPersoMs;
+  s_canale = c;
+  evento("canale_cambiato", buf);
+}
+
 static void onDatoNodo(const RemoteNode* n)
 {
   if (n == nullptr) return;
@@ -4262,8 +4309,10 @@ void loop()
     static bool s_eraConnesso = false;
     const bool ora = net_isConnected();
     if (ora && !s_eraConnesso) { rtctime_onWifiConnected(); s_nodiDirty = true; }
+    if (!ora && s_eraConnesso) s_wifiPersoMs = millis();
     s_eraConnesso = ora;
   }
+  diarioCanale();
 
   // Sempre, su qualunque pagina: i nodi non aspettano che si stia guardando la
   // loro. remote_loop() preleva i DATA dal driver — se non gira, i pacchetti

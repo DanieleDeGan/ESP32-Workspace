@@ -1186,6 +1186,16 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
     del primo sync NTP, quindi non si può datare quando succede: si tiene da
     parte e si scrive appena l'orologio è vero, portandosi dietro da quanti
     secondi la scheda è su.
+  - **`canale_cambiato`** (da `v82`, 2026-11-15): il canale dell'AP che si
+    sposta, `da X a Y, RSSI N dBm, WiFi caduto S s fa`. Il canale ESP-NOW è
+    quello dell'AP, quindi è l'evento che il nodo a batteria deve inseguire
+    con la sua ricerca — ad agosto costava cinque consegne di fila. Il
+    15/11/2026 il router è passato da 13 a 6 (modifica voluta, unica sul
+    WiFi) e l'unico segno era il campo `canale` diverso fra due letture di
+    `/api/stato`, senza un'ora. Controllo ogni 5 s solo a WiFi connesso; il
+    primo valore dopo il boot fa da riferimento e non si scrive, e se l'orario
+    non è ancora registrabile il riferimento non avanza, così il cambio si
+    scrive dopo invece di perdersi.
   - Il dettaglio è testo libero e finisce in un CSV: virgole e a capo si
     sostituiscono con spazi invece di virgolettare, perché quel file lo legge
     anche un occhio umano.
