@@ -35,6 +35,27 @@ String  net_ip();
 int     net_rssi();
 uint8_t net_channel();   // canale WiFi corrente: e' anche quello dell'ESP-NOW
 
+// Una caduta del WiFi, raccontata quando e' finita (v83). I tempi sono
+// millis(): l'ora vera la mette il chiamante, che ha l'orologio.
+//  - inizioMs/fineMs: primo evento di disconnessione / ritorno a CONNECTED
+//  - motivo: reason del PRIMO evento (quello che dice perche' e' caduto);
+//    motivoUltimo: dell'ultimo (di solito un tentativo di riconnessione fallito)
+//  - rssiPrima: ultimo RSSI letto a connessione buona (campionato ogni 10 s);
+//    rssiCaduta: quello che riporta l'evento di disconnessione
+//  - eventi: quanti STA_DISCONNECTED in tutto, cioe' tentativi falliti + 1
+struct NetCaduta {
+  uint32_t inizioMs, fineMs;
+  uint8_t  motivo, motivoUltimo;
+  int8_t   rssiPrima, rssiCaduta;
+  uint16_t eventi;
+};
+// true una volta per caduta conclusa, e la copia in *out. Le cadute prima
+// della PRIMA connessione (il boot) non contano. Ne tiene una sola: se ne
+// finisse una seconda prima che il chiamante legga la prima, si sommano
+// (l'inizio resta quello della prima) e `eventi` lo dice.
+bool        net_caduta_pop(NetCaduta* out);
+const char* net_motivo_nome(uint8_t reason);
+
 // Il WebServer condiviso: web_ui.cpp ci registra sopra le proprie rotte.
 // Registrarle dopo net_begin() e' lecito (WebServer consulta la lista delle
 // rotte a ogni richiesta, non solo all'avvio).

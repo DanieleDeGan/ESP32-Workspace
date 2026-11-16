@@ -1196,6 +1196,16 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
     primo valore dopo il boot fa da riferimento e non si scrive, e se l'orario
     non è ancora registrabile il riferimento non avanza, così il cambio si
     scrive dopo invece di perdersi.
+  - **`wifi_caduto`** (da `v83`, 2026-11-16): una riga quando il WiFi
+    **torna**, con l'ora in cui era caduto, la durata, il `reason` del driver
+    (il primo, che dice perché, e l'ultimo, di solito un tentativo fallito),
+    l'RSSI prima e alla caduta e quanti eventi di disconnessione ci sono
+    stati. Il registro sta in `net_ota.cpp`: l'evento `STA_DISCONNECTED`
+    arriva sul task degli eventi WiFi, quindi lì si copiano solo numeri sotto
+    spinlock, e la riga la scrive il `loop()`. Le cadute prima della prima
+    connessione (il boot) non contano. Nasce dalla caduta di tutto il 2,4 GHz
+    del modem alle 23:01 del 15/11, di cui il nodo a muro aveva solo un
+    contatore salito di uno.
   - Il dettaglio è testo libero e finisce in un CSV: virgole e a capo si
     sostituiscono con spazi invece di virgolettare, perché quel file lo legge
     anche un occhio umano.

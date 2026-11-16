@@ -188,12 +188,80 @@ static constexpr uint32_t WIFI_REBOOT_MS    = 15UL * 60000;   // giu' da 15 min 
 static uint32_t s_lastConnectedMs = 0;
 static uint32_t s_lastRetryMs     = 0;
 
+// ---------------------------------------------------------------------
+//  Registro delle cadute (v83)
+//
+//  L'evento STA_DISCONNECTED arriva sul task degli eventi WiFi, non sul
+//  loop(): li' si copiano solo numeri, sotto uno spinlock, e il racconto lo
+//  scrive il loop() quando la connessione torna. Il 15/11/2026 il modem ha
+//  fatto cadere tutto il 2,4 GHz alle 23:01 e l'unica traccia sul nodo a
+//  muro era un contatore salito di uno: ne' ora, ne' durata, ne' motivo.
+// ---------------------------------------------------------------------
+static portMUX_TYPE       s_cadMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool      s_maiConnesso = true;   // falso dopo la prima connessione
+static volatile bool      s_inCaduta    = false;
+static NetCaduta          s_cadCorr     = {};
+static NetCaduta          s_cadPronta   = {};
+static volatile bool      s_cadHaPronta = false;
+static volatile int8_t    s_rssiBuono   = 0;
+static uint32_t           s_rssiLettoMs = 0;
+
+static void onWifiDisconnesso(arduino_event_id_t, arduino_event_info_t info) {
+  if (s_maiConnesso) return;   // il boot non e' una caduta
+  const uint32_t ora = millis();
+  portENTER_CRITICAL(&s_cadMux);
+  if (!s_inCaduta) {
+    s_inCaduta = true;
+    s_cadCorr = {};
+    s_cadCorr.inizioMs   = ora;
+    s_cadCorr.motivo     = info.wifi_sta_disconnected.reason;
+    s_cadCorr.rssiCaduta = info.wifi_sta_disconnected.rssi;
+    s_cadCorr.rssiPrima  = s_rssiBuono;
+  }
+  s_cadCorr.motivoUltimo = info.wifi_sta_disconnected.reason;
+  if (s_cadCorr.eventi < 0xFFFF) s_cadCorr.eventi++;
+  portEXIT_CRITICAL(&s_cadMux);
+}
+
+// Dal loop(), a connessione buona: chiude una caduta in corso.
+static void cadutaChiudi(uint32_t now) {
+  portENTER_CRITICAL(&s_cadMux);
+  if (s_inCaduta) {
+    s_inCaduta = false;
+    s_cadCorr.fineMs = now;
+    if (s_cadHaPronta) {   // la precedente non e' ancora stata letta: si sommano
+      s_cadPronta.fineMs = now;
+      s_cadPronta.motivoUltimo = s_cadCorr.motivoUltimo;
+      s_cadPronta.eventi += s_cadCorr.eventi;
+    } else {
+      s_cadPronta = s_cadCorr;
+      s_cadHaPronta = true;
+    }
+  }
+  portEXIT_CRITICAL(&s_cadMux);
+}
+
+bool net_caduta_pop(NetCaduta* out) {
+  bool c = false;
+  portENTER_CRITICAL(&s_cadMux);
+  if (s_cadHaPronta) { *out = s_cadPronta; s_cadHaPronta = false; c = true; }
+  portEXIT_CRITICAL(&s_cadMux);
+  return c;
+}
+
+const char* net_motivo_nome(uint8_t reason) {
+  return WiFi.disconnectReasonName((wifi_err_reason_t)reason);
+}
+
 static void wifiWatchdog() {
   if (s_updateInProgress) return;   // non toccare il WiFi mentre scrive la partizione
 
   uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED) {
     s_lastConnectedMs = now;
+    s_maiConnesso = false;
+    cadutaChiudi(now);
+    if (now - s_rssiLettoMs >= 10000) { s_rssiLettoMs = now; s_rssiBuono = (int8_t)WiFi.RSSI(); }
     return;
   }
 
@@ -223,6 +291,7 @@ static void wifiWatchdog() {
 }
 
 void net_begin() {
+  WiFi.onEvent(onWifiDisconnesso, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   wifiConnectBlocking(15000);
   s_lastConnectedMs = millis();   // riferimento iniziale per il watchdog, connesso o no
 

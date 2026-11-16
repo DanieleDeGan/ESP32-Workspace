@@ -194,7 +194,12 @@
 // sposta (e con lui quello dell'ESP-NOW), con RSSI e da quanto era caduto il
 // WiFi. Il 15/11 il router e' passato da 13 a 6 e l'unico segno era il campo
 // `canale` diverso fra due letture di /api/stato. Vedi diarioCanale().
-static const char FW_VERSION[] = "v82";
+// v83 (2026-11-16) — `wifi_caduto` nel diario: ora della caduta, durata,
+// motivo (reason del driver, primo e ultimo), RSSI prima e alla caduta,
+// quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
+// cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
+// il registro delle cadute in net_ota.cpp.
+static const char FW_VERSION[] = "v83";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -2966,6 +2971,35 @@ static void diarioCanale()
   evento("canale_cambiato", buf);
 }
 
+// Le cadute del WiFi (v83): una riga quando la connessione TORNA, con l'ora
+// in cui era caduta, la durata, il motivo (reason del driver) e l'RSSI. Il
+// registro lo tiene net_ota, che vede gli eventi; qui si mette l'ora vera.
+// Finche' l'orario non e' registrabile la caduta resta in net_ota e si
+// scrive dopo. Il 15/11/2026 il modem ha fatto cadere tutto il 2,4 GHz
+// alle 23:01: per capire cosa fa a quell'ora servono ora, durata e motivo,
+// che fino alla v82 non erano scritti da nessuna parte.
+static void diarioWifi()
+{
+  if (!orario_registrabile()) return;
+  NetCaduta c;
+  if (!net_caduta_pop(&c)) return;
+
+  const uint32_t adesso = millis();
+  const time_t inizio = rtctime_now() - (time_t)((adesso - c.inizioMs) / 1000);
+  struct tm tmI;
+  localtime_r(&inizio, &tmI);
+  char ora[12];
+  strftime(ora, sizeof(ora), "%H:%M:%S", &tmI);
+
+  char buf[160];
+  snprintf(buf, sizeof(buf),
+           "caduto alle %s per %lu s, motivo %u %s (ultimo %u), RSSI prima %d alla caduta %d dBm, %u eventi, canale %u",
+           ora, (unsigned long)((c.fineMs - c.inizioMs + 500) / 1000),
+           (unsigned)c.motivo, net_motivo_nome(c.motivo), (unsigned)c.motivoUltimo,
+           (int)c.rssiPrima, (int)c.rssiCaduta, (unsigned)c.eventi, (unsigned)net_channel());
+  evento("wifi_caduto", buf);
+}
+
 static void onDatoNodo(const RemoteNode* n)
 {
   if (n == nullptr) return;
@@ -4313,6 +4347,7 @@ void loop()
     s_eraConnesso = ora;
   }
   diarioCanale();
+  diarioWifi();
 
   // Sempre, su qualunque pagina: i nodi non aspettano che si stia guardando la
   // loro. remote_loop() preleva i DATA dal driver — se non gira, i pacchetti
