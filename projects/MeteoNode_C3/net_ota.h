@@ -49,6 +49,10 @@ uint8_t net_channel();   // canale WiFi corrente: e' anche quello dell'ESP-NOW
 uint32_t net_wifi_drops();        // cadute dell'AP da questo boot
 uint32_t net_wifi_down_max_s();   // la piu' lunga assenza osservata, in secondi
 uint32_t net_wifi_down_now_s();   // da quanto e' giu' ADESSO (0 se connesso)
+// Quante volte il watchdog ha fatto il re-init COMPLETO dello stack
+// (WiFi.disconnect(true) -> esp_wifi_stop()). hub_link lo guarda: dopo uno
+// stop della radio ESP-NOW va rifatto, il wrapper del core non se ne accorge.
+uint32_t net_wifi_reinit();
 
 // Il WebServer condiviso: web_ui.cpp ci registra sopra le proprie rotte.
 // Registrarle dopo net_begin() e' lecito (WebServer consulta la lista delle
@@ -59,3 +63,7 @@ WebServer& net_server();
 // richiesta e' autorizzata oppure se l'autenticazione e' disattivata.
 // Chi la usa deve rispondere con server.requestAuthentication() se false.
 bool net_webAuthOk();
+
+// true mentre un aggiornamento OTA sta scrivendo la partizione: chi vuole
+// riavviare la scheda o toccare la radio aspetta.
+bool net_updating();

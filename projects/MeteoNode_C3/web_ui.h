@@ -104,6 +104,14 @@ struct app_snapshot_t {
   uint32_t    espnow_sent;      // DATA consegnati (con conferma)
   uint32_t    espnow_failed;    // DATA falliti dopo tutti i ritentativi
   const char* espnow_hub_mac;   // "-" finche' non associato
+  // L'autoriparazione (v22): ESP-NOW rifatto da capo, riavvii per mutismo,
+  // da quanto non e' associato, e HELLO accettati/rifiutati dal driver.
+  uint32_t    espnow_ripartenze;
+  const char* espnow_ripartenza_motivo;
+  uint32_t    espnow_riavvii_muti;
+  uint32_t    espnow_muto_da_s;
+  uint32_t    hello_ok;
+  uint32_t    hello_ko;
 };
 
 void app_get_snapshot(app_snapshot_t &out);
@@ -190,6 +198,9 @@ void     app_cmd_prova_canale();
 // Prova della riparazione del canale dei peer (il guasto del blackout).
 // Torna false se ESP-NOW non e' attivo.
 bool     app_cmd_prova_riallineo();
+// Prova dell'autoriparazione di ESP-NOW (v22): lo spegne lasciando il nodo
+// convinto di essere associato. Torna false se non e' associato.
+bool     app_cmd_prova_autoripara();
 
 // Da quanti secondi risale l'ultima lettura. Con l'intervallo configurabile
 // fino a un'ora, un numero senza eta' sarebbe ambiguo: la pagina deve poter

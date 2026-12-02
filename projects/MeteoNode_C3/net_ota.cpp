@@ -27,6 +27,8 @@ uint8_t net_channel()     { return WiFi.channel(); }
 
 WebServer& net_server()   { return server; }
 
+bool net_updating() { return s_updateInProgress; }
+
 bool net_webAuthOk() {
   if (strlen(WEB_USER) == 0) return true;      // auth disattivata
   return server.authenticate(WEB_USER, WEB_PASS);
@@ -195,7 +197,9 @@ static uint32_t s_lastRetryMs     = 0;
 static bool     s_wasConnected  = false;
 static uint32_t s_wifiDrops     = 0;
 static uint32_t s_wifiDownMaxMs = 0;
+static uint32_t s_wifiReinit    = 0;
 
+uint32_t net_wifi_reinit()     { return s_wifiReinit; }
 uint32_t net_wifi_drops()      { return s_wifiDrops; }
 uint32_t net_wifi_down_max_s() { return s_wifiDownMaxMs / 1000; }
 uint32_t net_wifi_down_now_s() {
@@ -249,6 +253,7 @@ static void wifiWatchdog() {
     WiFi.setTxPower(WIFI_POWER_11dBm);         // idem: da riapplicare, non e' persistente
     WiFi.setHostname(OTA_HOSTNAME);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    s_wifiReinit++;                            // hub_link rifara' ESP-NOW
   } else {
     Serial.println("[WiFi] Non connesso, ritento...");
     WiFi.reconnect();

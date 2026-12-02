@@ -220,6 +220,23 @@ void Link_Node_Poll(void);
 bool Link_Node_IsPaired(void);
 
 /**
+ * Smonta e rimonta ESP-NOW da capo (ESP_NOW.end() + begin()), butta
+ * l'associazione e riparte dagli HELLO. Il seq NON si azzera.
+ *
+ * Per il nodo che resta sempre acceso: inizializza ESP-NOW una volta sola al
+ * boot, e se quello stato si rompe nessuno lo rifa' — il nodo a batteria
+ * invece smonta la radio prima di ogni sonno, quindi si ripara da solo ad ogni
+ * ciclo. Su una STA connessa i peer rinascono su ESPNOW_LINK_CHANNEL_CURRENT.
+ * Torna false se ESP_NOW.begin() fallisce.
+ */
+bool Link_Node_Restart(void);
+
+/** HELLO accettati / rifiutati dal driver da questo boot. Un broadcast non ha
+ *  ACK, quindi "accettato" non vuol dire "sentito": vuol dire che lo stack
+ *  ESP-NOW e' vivo. Una colonna dei rifiutati che sale e' il segno opposto. */
+void Link_Node_HelloStats(uint32_t *ok, uint32_t *ko);
+
+/**
  * Riprende a parlare con un hub gia' noto, saltando del tutto HELLO/WELCOME.
  *
  * Serve a un nodo che si risveglia da deep sleep: la RAM e' persa, quindi si

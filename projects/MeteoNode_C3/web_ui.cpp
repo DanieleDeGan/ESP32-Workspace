@@ -176,6 +176,7 @@ svg{width:100%;height:110px;display:block;overflow:visible}
 <tr><td>ESP-NOW</td><td id="en">&mdash;</td></tr>
 <tr><td>DATA inviati / falliti</td><td id="ent">&mdash;</td></tr>
 <tr><td>Hub ritrovato su altro canale</td><td id="ech">&mdash;</td></tr>
+<tr><td>ESP-NOW rifatto da solo</td><td id="erip">&mdash;</td></tr>
 <tr><td>Acceso da</td><td id="up">&mdash;</td></tr>
 <tr><td>Boot totali &mdash; causa ultimo</td><td id="bt">&mdash;</td></tr>
 <tr><td>Deep sleep</td><td id="ds">&mdash;</td></tr>
@@ -347,6 +348,15 @@ function aggiorna(){
     else if(!d.espnow_paired) si('en',"in cerca dell'hub (canale "+d.espnow_canale+")",'warn');
     else                      si('en','associato a '+d.espnow_hub+' (canale '+d.espnow_canale+')','ok');
     si('ent', d.espnow_inviati+' / '+d.espnow_falliti, d.espnow_falliti?'warn':'');
+    // v22: quante volte ESP-NOW si e' rifatto da capo da solo. Zero e' il caso
+    // normale; un numero vuol dire che qualcosa si era rotto ed e' stato
+    // riparato senza nessuno -- da guardare il motivo.
+    if (d.espnow_ripartenze !== undefined) {
+      si('erip', d.espnow_ripartenze
+           ? (d.espnow_ripartenze+' (ultima: '+d.espnow_ripartenza_motivo+')'
+              + (d.espnow_riavvii_muti ? ', riavvii di fila: '+d.espnow_riavvii_muti : ''))
+           : 'mai servita', d.espnow_ripartenze?'warn':'');
+    }
     // Quante volte l'hub e' stato ritrovato su un altro canale. Zero non e'
     // un guasto: vuol dire che l'access point non si e' mai spostato.
     if (d.scansioni_ok !== undefined) {
@@ -515,6 +525,12 @@ static void handleStato() {
   j += F(",\"espnow_inviati\":");j += s.espnow_sent;
   j += F(",\"espnow_falliti\":");j += s.espnow_failed;
   j += F(",\"espnow_hub\":\"");  j += s.espnow_hub_mac;    j += F("\"");
+  j += F(",\"espnow_ripartenze\":"); j += s.espnow_ripartenze;
+  j += F(",\"espnow_ripartenza_motivo\":\""); j += s.espnow_ripartenza_motivo; j += F("\"");
+  j += F(",\"espnow_riavvii_muti\":"); j += s.espnow_riavvii_muti;
+  j += F(",\"espnow_muto_da_s\":"); j += s.espnow_muto_da_s;
+  j += F(",\"hello_ok\":");     j += s.hello_ok;
+  j += F(",\"hello_ko\":");     j += s.hello_ko;
   j += F(",\"uptime\":");        j += millis() / 1000;
   j += F(",\"heap\":");          j += ESP.getFreeHeap();
   j += F("}");
@@ -664,6 +680,14 @@ static void handleComando() {
                              "un secondo \"canale dei peer\" torna a 0 e il nodo resta "
                              "associato. Il WiFi non e' stato toccato.")
                          : F("non riuscito: ESP-NOW non e' attivo."));
+  } else if (c == "prova-autoripara") {
+    const bool ok = app_cmd_prova_autoripara();
+    net_server().send(ok ? 200 : 409, F("text/plain; charset=utf-8"),
+                      ok ? F("guasto fabbricato: ESP-NOW e' spento ma il nodo si crede "
+                             "associato. I prossimi DATA falliscono; dopo tre di fila "
+                             "(~15 min) \"ESP-NOW rifatto da solo\" deve salire a 1 e "
+                             "il nodo tornare associato all'hub.")
+                         : F("non eseguita: il nodo non e' associato all'hub."));
   } else if (c == "sleep") {
     // Eseguito subito, non accodato: vedi la nota su app_cmd_toggle_sleep().
     app_cmd_toggle_sleep();

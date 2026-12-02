@@ -29,6 +29,8 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `Link_Node_Poll()` / `Link_Hub_Poll()` | da chiamare ad ogni giro: HELLO periodici da un lato, WELCOME in coda dall'altro |
 | `Link_Node_IsPaired()` / `Link_Node_ResumeWithHub(mac)` | stato dell'associazione, e la ripresa dopo un deep sleep senza rifare il pairing |
 | `Link_Node_SetSeq()` / `Link_Node_GetSeq()` | il `seq` attraverso il sonno — senza, l'hub scarta tutto come doppioni |
+| `Link_Node_Restart()` | rifà ESP-NOW da capo (peer, init, pairing) **conservando il `seq`**: l'autoriparazione di un nodo sempre acceso, vedi `projects/MeteoNode_C3/CLAUDE.md` |
+| `Link_Node_HelloStats(&ok, &ko)` | quanti HELLO il driver ha accettato / rifiutato: distingue «non trasmetto» da «nessuno risponde» |
 | `Link_Node_SendData(msg)` | invio affidabile del DATA (incrementa il `seq`) |
 | `Link_Node_ResendLast(tent, timeout)` | rimanda l'ultimo DATA **senza** incrementare il `seq`: è ciò che rende innocua la ricerca del canale |
 | `Link_Hub_SetPairingMode(on)` | apre o chiude la finestra di associazione |

@@ -99,6 +99,17 @@
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v22 2026-12-02  ESP-NOW si ripara da solo sul nodo sempre acceso. Il
+//                   30/11, dopo un blackout, il nodo a muro e' rimasto 12 h
+//                   "in cerca dell'hub" sul canale giusto, e solo un
+//                   power-cycle l'ha fatto rientrare; quello a batteria, che
+//                   smonta la radio ad ogni sonno, e' rientrato da solo. Ora
+//                   ESP-NOW si rifa' da capo (Link_Node_Restart) dopo un
+//                   re-init del WiFi, dopo 10 min senza associazione e dopo
+//                   3 DATA di fila non consegnati; dopo 30 min la scheda si
+//                   riavvia, al massimo 3 volte di fila. Contatori in
+//                   /api/stato: espnow_ripartenze, espnow_riavvii_muti,
+//                   espnow_muto_da_s, hello_ok/hello_ko
 //   v21 2026-11-07  nel sonno SDA e SCL stanno BASSI e inchiodati come il VCC
 //                   del modulo: tutti i fili del sensore a 0 V, quindi nessuna
 //                   corrente puo' passare qualunque cosa ci sia sulla basetta.
@@ -178,7 +189,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v21";
+static const char FW_VERSION[] = "v22";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -1122,6 +1133,11 @@ void app_get_snapshot(app_snapshot_t &out) {
   out.espnow_sent    = hub_sent_ok();
   out.espnow_failed  = hub_sent_fail();
   out.espnow_hub_mac = hub_hub_mac();
+  out.espnow_ripartenze        = hub_ripartenze();
+  out.espnow_ripartenza_motivo = hub_ripartenza_motivo();
+  out.espnow_riavvii_muti      = hub_riavvii_muti();
+  out.espnow_muto_da_s         = hub_muto_da_s();
+  hub_hello_stats(&out.hello_ok, &out.hello_ko);
 }
 
 // ---------------------------------------------------------------------------
@@ -1358,6 +1374,12 @@ void app_cmd_prova_canale() {
 // di richieste che si accavallano descritto in web_ui.h.
 bool app_cmd_prova_riallineo() {
   return hub_prova_riallineo(1);   // 1: un canale plausibile ma sbagliato
+}
+
+// Stessa disciplina: l'autoriparazione della v22 scatta dopo un blackout, cioe'
+// mai sotto osservazione. Immediata come la precedente (un esp_now_deinit).
+bool app_cmd_prova_autoripara() {
+  return hub_prova_rompi();
 }
 
 void app_cmd_toggle_sleep() {

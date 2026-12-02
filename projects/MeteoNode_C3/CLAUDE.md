@@ -221,6 +221,47 @@ azzerato in RTC memory proprio lo stato che si voleva guardare (il contatore in
 NVS sopravvive). La prova che conta è l'assenza di buchi in
 `/api/nodi/scarica`, che non richiede di toccare il nodo.
 
+## L'autoriparazione di ESP-NOW sul nodo a muro (da `v22`, 2026-12-02)
+
+Dopo il blackout del 2026-11-30 il nodo a muro è rimasto **12 ore senza
+riassociarsi** all'hub: canale giusto, hub che lo conosceva, WiFi connesso, ed
+è tornato solo col power-cycle. **La causa non è stata trovata.** L'ipotesi del
+watchdog di `net_ota.cpp` (che fa `WiFi.disconnect(true)` → `esp_wifi_stop()`
+sotto il wrapper ESP-NOW del core) non regge da sola: il 23/08 lo stesso
+watchdog era scattato ed ESP-NOW consegnava lo stesso. Per questo la
+correzione **non dipende dalla causa**: fa al nodo sempre acceso quello che il
+nodo a batteria fa già a ogni risveglio, cioè ripartire da zero.
+
+`autoripara()` in `hub_link.cpp`, chiamata da `hub_loop()`, a gradini:
+
+1. **`Link_Node_Restart()`** (ESP-NOW rifatto da capo, `seq` conservato) se il
+   watchdog ha appena fatto il re-init completo del WiFi
+   (`net_wifi_reinit()`), dopo **3 DATA falliti di fila** da associato, o ogni
+   **10 minuti** di mancata associazione con l'AP connesso.
+2. **`ESP.restart()`** dopo **30 minuti** senza associazione: è il power-cycle
+   che ha funzionato il 01/12. **Al massimo 3 di fila**, contati in
+   `RTC_NOINIT_ATTR` (sopravvivono al riavvio software, non al power-cycle) e
+   azzerati alla prima associazione: con l'hub spento davvero, ogni riavvio
+   butterebbe lo storico in RAM senza riparare niente.
+3. Niente di tutto questo durante un OTA (`net_updating()`).
+
+Diagnostica in `/api/stato`: `espnow_ripartenze`, `espnow_ripartenza_motivo`,
+`espnow_riavvii_muti`, `espnow_muto_da_s`, `hello_ok`/`hello_ko` (esito di
+`sendMessage` degli HELLO: se gli HELLO partono ma il WELCOME non torna, è
+l'altro lato). In pagina c'è la riga «ESP-NOW rifatto da solo».
+
+**Come si prova**: `GET /api/comando?c=prova-autoripara` spegne ESP-NOW
+(`ESP_NOW.end()`) lasciando la libreria convinta di essere associata — un nodo
+che non parla e non lo sa. Dopo tre DATA falliti (~15 min, cioè ~3 campioni
+persi sull'hub) deve ripartire da solo e riassociarsi; `espnow_ripartenze` sale
+a 1 con motivo «3 DATA falliti di fila». Risponde 409 se il nodo non è
+associato.
+
+**Il nodo a batteria non ne ha bisogno** e resta a `v21`: smonta la radio a
+ogni sonno e ha già l'uscita di sicurezza dopo 5 risvegli muti. Il codice
+compila anche per lui ma lì non scatta: le soglie (10 minuti, 3 DATA di fila,
+tutto in RAM) non si raggiungono dentro un risveglio di pochi secondi.
+
 **Dove scrivere la logica**: nel `.ino` (misura, previsione, ciclo di sonno).
 `forecast.h`, `hub_link.*`, `rtc_time.*`, `net_ota.*`, `web_ui.*` sono
 boilerplate per compito.

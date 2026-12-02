@@ -73,6 +73,20 @@ uint32_t hub_seq_get(void);
 // non associato. Non blocca.
 void hub_loop();
 
+// L'autoriparazione (v22, vedi hub_link.cpp): quante volte ESP-NOW e' stato
+// rifatto da capo in questo boot e perche' l'ultima, quanti riavvii di fila
+// ha fatto per mutismo (sopravvive a ESP.restart, non al power-cycle), da
+// quanto e' senza associazione (0 = associato), e gli HELLO accettati /
+// rifiutati dal driver.
+// PROVA: spegne ESP-NOW lasciando la libreria convinta di essere associata,
+// cioe' un nodo che non parla e non lo sa. Torna false se non e' associato.
+bool        hub_prova_rompi();
+uint32_t    hub_ripartenze();
+const char* hub_ripartenza_motivo();
+uint32_t    hub_riavvii_muti();
+uint32_t    hub_muto_da_s();
+void        hub_hello_stats(uint32_t* ok, uint32_t* ko);
+
 bool    hub_ready();     // ESP-NOW inizializzato
 bool    hub_paired();    // associato all'hub (WELCOME ricevuto)
 uint8_t hub_channel();   // canale su cui parla davvero, chiesto alla radio

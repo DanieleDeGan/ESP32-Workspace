@@ -10,9 +10,14 @@
 #include "link_peer.h"
 
 #include <Arduino.h>
+#include <WiFi.h>
+#include <esp_wifi.h>
 #include <string.h>
 
 #define LINK_HELLO_INTERVAL_MS 2000
+
+static uint32_t s_hello_ok = 0;   // HELLO accettati dal driver
+static uint32_t s_hello_ko = 0;   // HELLO rifiutati: lo stack ESP-NOW non e' vivo
 
 static LinkPeer *s_broadcast_peer = nullptr;
 static LinkPeer *s_hub_peer = nullptr;
@@ -73,7 +78,61 @@ void Link_Node_Poll(void)
     hello.node_type = g_link_self_type;
     strncpy(hello.name, g_link_self_name, LINK_NAME_LEN - 1);
     hello.seq = s_seq++;
-    s_broadcast_peer->sendMessage(hello);
+    // L'esito si conta: fino al 2026-12 si buttava, e un nodo i cui HELLO non
+    // partivano nemmeno era indistinguibile da uno che l'hub non sente. Un
+    // broadcast non ha ACK, quindi "inviato" vuol dire solo "accettato dal
+    // driver" — ma e' proprio quello che serve: dice se lo stack ESP-NOW e'
+    // ancora vivo.
+    if (s_broadcast_peer->sendMessage(hello)) s_hello_ok++;
+    else                                      s_hello_ko++;
+}
+
+void Link_Node_HelloStats(uint32_t *ok, uint32_t *ko)
+{
+    if (ok) *ok = s_hello_ok;
+    if (ko) *ko = s_hello_ko;
+}
+
+bool Link_Node_Restart(void)
+{
+    // Smonta e rimonta ESP-NOW da capo, come fa il nodo a batteria ad ogni
+    // risveglio. Esiste per il nodo che resta SEMPRE acceso: lui ESP-NOW lo
+    // inizializza una volta sola al boot, e se quello stato si rompe nessuno
+    // lo rifa' piu'. Visto il 2026-11-30 dopo un blackout: il nodo a muro e'
+    // rimasto 12 ore "in cerca dell'hub" sul canale giusto, con l'hub che lo
+    // conosceva, e solo staccargli la corrente l'ha fatto rientrare.
+    //
+    // end() PRIMA di toccare gli oggetti: dopo esp_now_deinit() il driver non
+    // chiama piu' i callback, quindi node_on_new_peer() non puo' scrivere
+    // s_hub_peer mentre lo si cancella. end() toglie anche i peer dal registro
+    // del driver e da quello del wrapper (added = false), quindi delete non
+    // lascia puntatori appesi in _esp_now_peers[].
+    ESP_NOW.end();
+    delete s_hub_peer;
+    s_hub_peer = nullptr;
+    delete s_broadcast_peer;
+    s_broadcast_peer = nullptr;
+    s_paired = false;
+    s_has_last = false;          // l'ultimo DATA era per un'associazione che non c'e' piu'
+    s_last_hello_ms = 0;         // il primo HELLO parte subito, non fra 2 s
+    // s_seq NON si azzera: l'hub conta i buchi sul seq, e ripartire da zero
+    // senza un riavvio vero gli farebbe vedere un "seq assurdo".
+
+    // Il canale: se la radio e' connessa a un AP si segue quello (0 = corrente),
+    // che e' lo stato in cui il nodo sarebbe nato se il WiFi ci fosse stato
+    // al boot. Senza AP resta quello di prima.
+    if (WiFi.status() == WL_CONNECTED) {
+        g_link_channel = ESPNOW_LINK_CHANNEL_CURRENT;
+    }
+
+    if (!ESP_NOW.begin()) {
+        return false;
+    }
+    if (g_link_channel != ESPNOW_LINK_CHANNEL_CURRENT) {
+        esp_wifi_set_channel(g_link_channel, WIFI_SECOND_CHAN_NONE);
+    }
+    link_node_start();
+    return true;
 }
 
 bool Link_Node_IsPaired(void)

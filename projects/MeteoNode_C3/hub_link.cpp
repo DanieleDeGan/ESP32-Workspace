@@ -1,4 +1,6 @@
 #include "hub_link.h"
+#include "net_ota.h"
+#include <ESP32_NOW.h>   // ESP_NOW.end(): solo per hub_prova_rompi()
 #include <esp_wifi.h>
 
 #include <WiFi.h>
@@ -17,6 +19,59 @@ static uint32_t s_fail    = 0;
 static char     s_hubMac[18] = "-";
 static uint8_t  s_hubMacBytes[6] = {0};
 static bool     s_hubMacOk = false;
+
+// --- l'autoriparazione (v22) -------------------------------------------------
+//
+// Il 2026-11-30, dopo un blackout di mezz'ora, il nodo a muro e' rimasto DODICI
+// ORE "in cerca dell'hub": radio e hub sul canale giusto, hub che lo conosceva,
+// invii falliti a zero, e solo staccargli la corrente l'ha fatto rientrare.
+// La causa non e' stata trovata. Quello che si sa e' la differenza col nodo a
+// batteria, che nella stessa notte e' rientrato da solo: lui ESP-NOW lo smonta
+// e lo rimonta ad ogni risveglio, il nodo sempre acceso una volta sola al boot.
+// Quindi qui si fa lo stesso, a gradini, senza bisogno di sapere cosa si e'
+// rotto:
+//   1. rifare ESP-NOW (Link_Node_Restart), che non costa niente: dopo un
+//      re-init del WiFi, dopo 10 min senza associazione, dopo 3 DATA di fila
+//      non consegnati;
+//   2. se dopo 30 min non e' ancora associato, riavviare la scheda — e' il
+//      power-cycle che ha funzionato, a meno dell'alimentazione. Al massimo
+//      RIAVVII_MUTI_MAX volte di fila: con l'hub spento per ore ogni riavvio
+//      butterebbe lo storico 24 h in RAM senza riparare niente.
+static const uint32_t RIPARTI_DOPO_MS    = 10UL * 60000;
+static const uint32_t RIAVVIA_DOPO_MS    = 30UL * 60000;
+static const uint8_t  RIAVVII_MUTI_MAX   = 3;
+static const uint8_t  DATA_KO_DI_FILA    = 3;
+
+static uint32_t s_nonAssociatoDaMs = 0;   // 0 = associato (o mai partito)
+static uint32_t s_ultimaRipartenzaMs = 0;
+static uint32_t s_ripartenze = 0;         // Link_Node_Restart() da questo boot
+static uint32_t s_wifiReinitVisto = 0;
+static uint8_t  s_dataKoDiFila = 0;
+static char     s_motivo[48] = "-";
+
+// Sopravvive a ESP.restart() (non al power-cycle): e' il solo modo di contare
+// i riavvii fatti di fila da questa logica senza scrivere in NVS ogni volta.
+// Il magic distingue il valore vero dalla spazzatura dell'accensione.
+static const uint32_t RTC_MUTI_MAGIC = 0x4D555449;   // "MUTI"
+RTC_NOINIT_ATTR static uint32_t s_rtcMutiMagic;
+RTC_NOINIT_ATTR static uint32_t s_rtcMuti;
+
+static uint32_t mutiLeggi() {
+  return (s_rtcMutiMagic == RTC_MUTI_MAGIC) ? s_rtcMuti : 0;
+}
+static void mutiScrivi(uint32_t n) {
+  s_rtcMuti = n;
+  s_rtcMutiMagic = RTC_MUTI_MAGIC;
+}
+
+static void riparti(const char* perche) {
+  const bool ok = Link_Node_Restart();
+  s_ripartenze++;
+  s_ultimaRipartenzaMs = millis();
+  s_dataKoDiFila = 0;
+  snprintf(s_motivo, sizeof(s_motivo), "%s%s", perche, ok ? "" : " (begin fallita)");
+  Serial.printf("[ESP-NOW] rifatto da capo: %s\n", s_motivo);
+}
 
 // Chiamata dal task del driver WiFi: deve restare cortissima. Qui copia
 // sei byte e alza un flag, niente di piu' — la stessa regola dei callback
@@ -67,6 +122,52 @@ bool hub_begin_ex(const char* node_name, uint8_t canale_scelto) {
   return true;
 }
 
+// I gradini dell'autoriparazione: vedi la nota in testa al file. Gira solo
+// con l'AP connesso — senza, il canale e' una supposizione, e rifare ESP-NOW
+// o riavviare non saprebbe dove parlare meglio di adesso. Il nodo a batteria
+// non ci arriva mai: in sonno hub_loop() gira per pochi secondi a risveglio.
+static void autoripara() {
+  if (net_updating()) return;               // mai sotto un OTA
+  const uint32_t now = millis();
+  const bool connesso = (WiFi.status() == WL_CONNECTED);
+
+  // Il watchdog del WiFi ha fermato e riavviato la radio (esp_wifi_stop): il
+  // wrapper ESP-NOW del core non se ne accorge e si crede ancora avviato.
+  if (net_wifi_reinit() != s_wifiReinitVisto && connesso) {
+    s_wifiReinitVisto = net_wifi_reinit();
+    riparti("dopo il re-init del WiFi");
+    return;
+  }
+
+  if (Link_Node_IsPaired()) {
+    s_nonAssociatoDaMs = 0;
+    if (mutiLeggi() != 0) mutiScrivi(0);    // e' rientrato: la serie si chiude
+    if (s_dataKoDiFila >= DATA_KO_DI_FILA && connesso) {
+      riparti("DATA non consegnati di fila");
+    }
+    return;
+  }
+
+  if (s_nonAssociatoDaMs == 0) s_nonAssociatoDaMs = now ? now : 1;
+  if (!connesso) return;
+
+  const uint32_t muto = now - s_nonAssociatoDaMs;
+  if (muto >= RIAVVIA_DOPO_MS && mutiLeggi() < RIAVVII_MUTI_MAX) {
+    mutiScrivi(mutiLeggi() + 1);
+    Serial.printf("[ESP-NOW] non associato da %lu min: riavvio la scheda "
+                  "(%lu di fila)\n", (unsigned long)(muto / 60000),
+                  (unsigned long)mutiLeggi());
+    delay(100);
+    ESP.restart();
+  }
+  const uint32_t riferimento = (s_ultimaRipartenzaMs &&
+      (int32_t)(s_ultimaRipartenzaMs - s_nonAssociatoDaMs) > 0)
+      ? s_ultimaRipartenzaMs : s_nonAssociatoDaMs;
+  if (now - riferimento >= RIPARTI_DOPO_MS) {
+    riparti("non associato da 10 min");
+  }
+}
+
 void hub_loop() {
   if (!s_ready) return;
 
@@ -99,6 +200,8 @@ void hub_loop() {
     }
   }
 
+  autoripara();
+
   Link_Node_Poll();   // HELLO in broadcast finche' non associato
 
   const bool ora = Link_Node_IsPaired();
@@ -109,6 +212,23 @@ void hub_loop() {
   }
   s_paired = ora;
 }
+
+// Fabbrica il guasto per provare l'autoriparazione: spegne ESP-NOW sotto i
+// piedi della libreria (esp_now_deinit) lasciandole credere di essere ancora
+// associata. Da qui i DATA falliscono, e dopo DATA_KO_DI_FILA di fila
+// autoripara() deve rifare tutto da capo e farsi riadottare dall'hub.
+bool hub_prova_rompi() {
+  if (!s_ready || !Link_Node_IsPaired()) return false;
+  return ESP_NOW.end();
+}
+
+uint32_t    hub_ripartenze()     { return s_ripartenze; }
+const char* hub_ripartenza_motivo() { return s_motivo; }
+uint32_t    hub_riavvii_muti()   { return mutiLeggi(); }
+uint32_t    hub_muto_da_s() {
+  return (s_nonAssociatoDaMs == 0) ? 0 : (millis() - s_nonAssociatoDaMs) / 1000;
+}
+void hub_hello_stats(uint32_t* ok, uint32_t* ko) { Link_Node_HelloStats(ok, ko); }
 
 bool hub_ready()  { return s_ready; }
 bool hub_paired() { return s_ready && Link_Node_IsPaired(); }
@@ -168,7 +288,8 @@ bool hub_send_measure(float tempC, float humPct, float pressHpa, uint16_t batter
   msg.value[2] = pressHpa;
 
   const bool ok = Link_Node_SendData(&msg);
-  if (ok) s_ok++; else s_fail++;
+  if (ok) { s_ok++; s_dataKoDiFila = 0; }
+  else    { s_fail++; if (s_dataKoDiFila < 255) s_dataKoDiFila++; }
   return ok;
 }
 
