@@ -254,8 +254,24 @@ l'altro lato). In pagina c'è la riga «ESP-NOW rifatto da solo».
 (`ESP_NOW.end()`) lasciando la libreria convinta di essere associata — un nodo
 che non parla e non lo sa. Dopo tre DATA falliti (~15 min, cioè ~3 campioni
 persi sull'hub) deve ripartire da solo e riassociarsi; `espnow_ripartenze` sale
-a 1 con motivo «3 DATA falliti di fila». Risponde 409 se il nodo non è
+a 1 con motivo «DATA non consegnati di fila». Risponde 409 se il nodo non è
 associato.
+
+**Provata il 2026-12-10 sul nodo a muro, riuscita.** Guasto fabbricato alle
+22:35:52; DATA falliti alle ~22:40, ~22:45 e ~22:50; al terzo
+`espnow_ripartenze` 0 → 1, `hello_ok` 1 → 2, di nuovo associato — tutto
+**senza riavvio** (`boot_count` fermo a 95, `espnow_riavvii_muti` 0) e senza
+toccare il WiFi. Primo DATA consegnato alle 22:55:06. Bastato il gradino 1: il
+2 (`ESP.restart()`) resta non provato su hardware.
+
+**Un perso in più per ogni ripartenza, ed è contabilità, non un dato
+mancato.** L'hub è passato da `persi` 0 a 4 per 3 campioni mancati davvero: il
+quarto è l'HELLO mandato dopo `Link_Node_Restart()`, perché anche gli HELLO
+consumano un `seq` (`hello.seq = s_seq++` in `link_node.cpp`) e l'hub conta il
+buco. Lasciato così di proposito: correggerlo vuol dire toccare il protocollo
+di `EspNowLink` e ricaricare tutti i lati, per un contatore che sbaglia di uno
+in un evento raro. Dopo un'autoriparazione, i campioni mancati davvero sono
+`persi` meno `espnow_ripartenze`.
 
 **Il nodo a batteria non ne ha bisogno** e resta a `v21`: smonta la radio a
 ogni sonno e ha già l'uscita di sicurezza dopo 5 risvegli muti. Il codice
