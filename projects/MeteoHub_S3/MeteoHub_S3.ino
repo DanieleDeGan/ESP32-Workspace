@@ -212,7 +212,10 @@
 // distribuiscono solo quelle con cui l'hub e' collegato.
 // v97 (2026-12-12) — la finestra "Impostazioni" di ogni nodo nella pagina
 // /nodi del firmware: c'e' su tutti gli hub, con e senza pannello.
-static const char FW_VERSION[] = "v97";
+// v98 (2026-12-12) — /nodi serve SEMPRE la pagina dei nodi del firmware:
+// con una dashboard sulla card "/" non la mostrava, e con lei la finestra
+// delle impostazioni della v97.
+static const char FW_VERSION[] = "v98";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

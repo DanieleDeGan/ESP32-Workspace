@@ -96,7 +96,11 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   chiave.
 - **La finestra «Impostazioni» sta nella pagina `/nodi` del firmware** (`v97`,
   `HUB_PAGE` in `web_ui.cpp`), non solo in `www/casa.html`: la pagina nel
-  firmware c'è su tutti gli hub e si aggiorna con l'OTA. Il pulsante compare
+  firmware c'è su tutti gli hub e si aggiorna con l'OTA. **Ma su `/` esce solo
+  se sulla card non c'è una dashboard**, ed è così sull'hub di casa: la v97
+  caricata non mostrava niente. Dalla `v98` la stessa pagina sta **sempre** su
+  **`/nodi`** (`handleNodiFirmware()`, non sostituibile, come `/update` e
+  `/pagine`); il suo piede porta `home` e `nodi`. Il pulsante compare
   sui nodi con `config` non nullo in `/api/nodi`; il `<dialog>` sta **fuori**
   da `#lista`, che si ridisegna ogni 2 s e porterebbe via la finestra mentre
   la si compila. Le due copie (questa e quella di `casa.html`) parlano la

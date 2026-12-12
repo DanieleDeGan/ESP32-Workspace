@@ -1220,7 +1220,7 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
  stanno molto piu' vicini di cosi'.</p>
 </div>
 <div id="lista"></div>
-<p class="muted"><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
+<p class="muted"><a href="/">home</a> &mdash; <a href="/nodi">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
 <p class="muted">I registri dei nodi stanno su microSD, un file per giorno per nodo.</p>
 <script>
 const E=document.getElementById.bind(document);
@@ -3084,6 +3084,16 @@ static void handleRoot() {
   servePagina("dashboard", HUB_PAGE);
 }
 
+// /nodi (v97): la pagina dei nodi del FIRMWARE, sempre, anche quando "/" la
+// sostituisce una dashboard sulla card. E' qui che stanno le impostazioni di
+// ogni nodo e il Dimentica, cioe' la via di governo dei nodi: come /update e
+// /pagine, non deve dipendere da cosa c'e' sulla card.
+static void handleNodiFirmware() {
+  if (!net_webAuthOk()) { net_server().requestAuthentication(); return; }
+  net_server().sendHeader("Cache-Control", "no-cache");
+  net_server().send_P(200, "text/html", HUB_PAGE);
+}
+
 // ---------------------------------------------------------------------
 //  La tabella delle rotte — una sola, usata due volte
 // ---------------------------------------------------------------------
@@ -3110,6 +3120,7 @@ struct Rotta {
 
 static const Rotta ROTTE[] = {
   { HTTP_GET,  "/",                     handleRoot,                  "la pagina dei nodi (sostituibile dalla card)", "" },
+  { HTTP_GET,  "/nodi",                 handleNodiFirmware,          "la pagina dei nodi del firmware, sempre (impostazioni dei nodi, Dimentica): non sostituibile dalla card", "" },
   { HTTP_GET,  "/pannello",             handlePannelloPage,          "pagine del pannello, messaggi, immagini (sostituibile)", "" },
   { HTTP_GET,  "/immagini",             handleImmaginiPage,          "composizione di un'immagine per il pannello (sostituibile)", "" },
 
