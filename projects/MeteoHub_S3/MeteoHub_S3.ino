@@ -201,7 +201,13 @@
 // quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
 // cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
 // il registro delle cadute in net_ota.cpp.
-static const char FW_VERSION[] = "v94";
+// (v84-v93: vedi git log e la Fase 7 di docs/Stazione-Meteo.md.)
+// v94 (2026-12-12) — la configurazione dei nodi decisa dall'hub
+// (nodi_config.*, GET/POST /api/nodi/config).
+// v95 (2026-12-12) — azioni "azzera contatori" e "dissociati"; il Dimentica
+// di un nodo che sa dissociarsi (v26) accoda l'ordine e lo toglie dal
+// registro solo quando il nodo conferma (nodicfg_loop).
+static const char FW_VERSION[] = "v95";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -4405,6 +4411,7 @@ void loop()
   // loro. remote_loop() preleva i DATA dal driver — se non gira, i pacchetti
   // arrivano alla radio e nessuno li raccoglie.
   remote_loop();
+  nodicfg_loop();   // le dissociazioni confermate: fuori da remote_loop()
   diarioNodi();
   t = faseFine("nodi", t);
 

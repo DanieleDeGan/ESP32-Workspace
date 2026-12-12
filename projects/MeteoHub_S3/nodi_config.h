@@ -33,6 +33,8 @@ struct NodoCfg {
   bool     sonno;
   uint16_t azioni;           // LINK_CFG_AZ_*, in attesa di conferma
   time_t   ultimaRichiesta;  // 0 = mai da questo avvio
+  bool     saDissociarsi;    // l'ultima richiesta lo dichiarava (RAM: si
+                             // reimpara alla prima richiesta dopo un riavvio)
 };
 
 // Dopo remote_begin(): rilegge la NVS e rimette le risposte pronte.
@@ -45,6 +47,19 @@ void nodicfg_rotte();
 void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req);
 
 bool nodicfg_get(const uint8_t mac[6], NodoCfg* out);
+
+// Dal loop(): esegue le dissociazioni confermate (remote_forget). Non dentro
+// nodicfg_on_req(), che gira dentro remote_loop() mentre quello tiene in mano
+// un puntatore alla tabella dei nodi che remote_forget() compatta.
+void nodicfg_loop();
+
+// "Dimentica" per un nodo che sa dissociarsi: accoda l'azione invece di
+// dimenticarlo subito. false (con errore) se il nodo non la sa fare, o non
+// ha ancora chiesto da quando l'hub e' acceso.
+bool nodicfg_dissocia(const uint8_t mac[6], const char** errore);
+
+// Toglie la voce di un nodo (RAM e NVS): dopo un remote_forget().
+void nodicfg_dimentica(const uint8_t mac[6]);
 
 // Una configurazione nuova dalla UI: alza la revisione, salva, prepara la
 // risposta. I valori fuori dai limiti tornano false (e non si scrive niente).

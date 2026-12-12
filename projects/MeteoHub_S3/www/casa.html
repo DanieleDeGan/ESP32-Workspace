@@ -230,6 +230,7 @@
    <option value="3600">3,60 V</option><option value="3700">3,70 V</option><option value="3800">3,80 V</option>
   </select>
  </div>
+ <div class="riga"><input type="checkbox" id="impAzzera"><label for="impAzzera" style="margin:0;color:var(--tx)">Azzera i contatori del nodo (risvegli, consegne, letture)</label></div>
  <div class="riga"><input type="checkbox" id="impRiavvia"><label for="impRiavvia" style="margin:0;color:var(--tx)">Riavvia il nodo appena riceve le impostazioni</label></div>
  <div class="aiuto">Un nodo a batteria, riavviato, resta raggiungibile in rete per 5 minuti.</div>
  <div class="bottoni">
@@ -540,6 +541,7 @@ function impMostra(c){
   $('impSoglia').value=c.soglia_mv;
   impOgni(c.ogni);
   $('impRiavvia').checked=false;
+  $('impAzzera').checked=false;
   impVisibili();
 }
 // Le scelte di N dicono il TEMPO, non il numero: "una volta l'ora" si capisce,
@@ -579,6 +581,7 @@ $('impSalva').onclick=async()=>{
   if(sonno && entro>=1800 && !confirm('Con queste impostazioni un cambio successivo pu\u00f2 metterci fino a '+durataTesto(entro)+' ad arrivare al nodo. Salvare?')) return;
   const q=new URLSearchParams({nodo:IMP.nodo,intervallo:int,ogni:ogni,sonno:sonno?1:0,soglia_mv:$('impSoglia').value});
   if($('impRiavvia').checked) q.set('riavvia','1');
+  if($('impAzzera').checked) q.set('azzera','1');
   $('impSalva').disabled=true;
   const r=await fetch('/api/nodi/config?'+q,{method:'POST'}).catch(()=>null);
   $('impSalva').disabled=false;

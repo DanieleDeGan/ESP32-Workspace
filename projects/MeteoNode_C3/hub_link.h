@@ -153,6 +153,9 @@ uint8_t hub_scan_channels();
 // revisione applicata, value[0] intervallo, value[1] N, battery_mv flag);
 // value[2], la latenza precedente, lo mette questa funzione.
 int      hub_chiedi_config(link_message_t* stato, link_message_t* risposta, uint32_t timeout_ms);
+// Azzera consegne, ripartenze e statistiche delle richieste (v26). NON
+// tocca associazione, canale ne' sequenza.
+void     hub_azzera_contatori();
 uint32_t hub_cfg_richieste();
 uint32_t hub_cfg_risposte();
 uint32_t hub_cfg_timeout();

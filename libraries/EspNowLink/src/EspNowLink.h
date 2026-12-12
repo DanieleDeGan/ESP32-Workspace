@@ -354,9 +354,18 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
  *                 applica solo una revisione PIU' ALTA della sua, quindi una
  *                 risposta ripetuta non riavvia due volte
  *  Il nodo non si fida dei numeri: li riporta sempre dentro i suoi limiti.
+ *
+ *  Il byte basso di battery_mv e' STATO (o capacita', solo nella richiesta),
+ *  quello alto sono AZIONI. Un nodo che non conosce un'azione la ignora e
+ *  conferma comunque la revisione: per un'azione che l'hub deve seguire con
+ *  un passo suo (dissociati -> l'hub dimentica il nodo) serve quindi che il
+ *  nodo dichiari di saperla fare, col bit di capacita' nella richiesta.
  */
-#define LINK_CFG_SONNO       0x0001u   /* stato: deep sleep acceso */
-#define LINK_CFG_AZ_RIAVVIA  0x0100u   /* azione: riavviati dopo aver applicato */
+#define LINK_CFG_SONNO         0x0001u   /* stato: deep sleep acceso */
+#define LINK_CFG_SA_DISSOCIARSI 0x0002u  /* capacita' (richiesta): conosce AZ_DISSOCIATI */
+#define LINK_CFG_AZ_RIAVVIA    0x0100u   /* azione: riavviati dopo aver applicato */
+#define LINK_CFG_AZ_AZZERA     0x0200u   /* azione: azzera i contatori diagnostici */
+#define LINK_CFG_AZ_DISSOCIATI 0x0400u   /* azione: conferma, dimentica l'hub e riavviati */
 
 /* ---------------------------------------------------------------------- */
 /* Ruolo hub/master                                                        */

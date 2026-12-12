@@ -18,6 +18,7 @@
 #include "web_ui.h"
 #include "net_ota.h"
 #include "remote_nodes.h"
+#include "nodi_config.h"   // "dimentica" diventa una dissociazione (v95)
 #include "meteo_calc.h"   // rugiada, humidex, acqua nell'aria in /api/nodi
 #include <EspNowLink.h>    // Link_Hub_Unknown(): l'ascolto di /api/pairing/ascolto
 #include "forecast.h"
@@ -983,10 +984,29 @@ static void handleApiNodiDimentica() {
     srv.send(400, "text/plain", "MAC non valido");
     return;
   }
+  // Un nodo che sa dissociarsi (MeteoNode_C3 v26) non si dimentica subito:
+  // gli si manda l'azione, e l'hub lo toglie dal registro quando conferma
+  // (nodicfg_loop). Senza, resterebbe convinto di essere associato e
+  // continuerebbe a trasmettere nel vuoto, con l'ACK radio che gli dice che
+  // va tutto bene. subito=1 salta la dissociazione: per un nodo che non c'e'
+  // piu', che non chiederebbe mai.
+  NodoCfg c;
+  if (srv.arg("subito") != "1" && nodicfg_get(mac, &c) && c.noto && c.saDissociarsi) {
+    const char* err = nullptr;
+    if (!nodicfg_dissocia(mac, &err)) {
+      srv.send(409, "text/plain", err ? err : "dissociazione non accodata");
+      return;
+    }
+    const uint32_t entro = c.sonno ? (uint32_t)c.ogni * c.intervalloS : c.intervalloS;
+    srv.send(202, "application/json",
+             String("{\"ok\":true,\"in_attesa\":true,\"entro_s\":") + entro + "}");
+    return;
+  }
   if (!remote_forget(mac)) {
     srv.send(404, "text/plain", "nodo non trovato");
     return;
   }
+  nodicfg_dimentica(mac);
   srv.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1246,10 +1266,14 @@ function registri(nodo, box){
 }
 function dimentica(mac){
  if(!confirm('Dimenticare il nodo '+mac+'? Viene tolto dal registro e dalla memoria '
-  +"permanente. Se e' ancora acceso e si crede associato non tornera' da solo: "
-  +'serve una finestra di associazione aperta, oppure un suo riavvio.')) return;
+  +"permanente. Un nodo che sa dissociarsi (MeteoNode_C3 v26) riceve prima l'ordine "
+  +"e sparisce quando conferma; gli altri vengono tolti subito e, se accesi, restano "
+  +'convinti di essere associati finche\' non si riavviano.')) return;
  fetch('/api/nodi/dimentica?mac='+encodeURIComponent(mac),{method:'POST'})
-  .then(r=>r.text()).then(()=>tick()).catch(()=>{});
+  .then(r=>r.status===202?r.json().then(j=>alert('Il nodo ricever\u00e0 l\u2019ordine di dissociarsi entro circa '
+     +Math.max(1,Math.round(j.entro_s/60))+' minuti: quando conferma sparisce da qui, '
+     +'dimentica l\u2019hub e si riavvia.')):r.ok?null:r.text().then(t=>alert(t)))
+  .then(()=>tick()).catch(()=>{});
 }
 // Il campo non si riscrive ad ogni polling (2 s), o cancellerebbe quello che
 // l'utente sta digitando proprio mentre lo digita: si riempie una volta sola,
@@ -2992,7 +3016,7 @@ static const Rotta ROTTE[] = {
   { HTTP_GET,  "/api/cielo/registro",   handleApiCieloRegistro,      "il registro del confronto fra le due previsioni, un file al mese: la nostra, quella del servizio, e che tempo faceva in quel momento. Una riga l'ora", "m=AAAA-MM (default: il mese corrente)" },
   { HTTP_POST, "/api/pairing",          handleApiPairing,            "apre o chiude la finestra di associazione", "on=0|1, s=secondi" },
   { HTTP_GET,  "/api/pairing/ascolto",  handleApiPairingAscolto,     "chi bussa e non entra: MAC sconosciuti con RSSI e motivo dello scarto, anche fuori dalla finestra", "" },
-  { HTTP_POST, "/api/nodi/dimentica",   handleApiNodiDimentica,      "toglie un nodo dal registro (RAM e NVS)", "mac=AA:BB:..." },
+  { HTTP_POST, "/api/nodi/dimentica",   handleApiNodiDimentica,      "toglie un nodo dal registro (RAM e NVS). A un nodo che sa dissociarsi (v26) manda prima l'ordine, e lo toglie quando conferma: 202 con entro_s", "mac=AA:BB:..., subito=1 per toglierlo senza aspettarlo" },
   { HTTP_POST, "/api/nodi/altitudine",  handleApiNodiAltitudine,     "quota per riportare la pressione al livello del mare", "m=metri" },
   { HTTP_GET,  "/api/nodi/giorni",      handleApiNodiGiorni,         "i giorni di CSV presenti sulla card per un nodo", "nodo=NOME" },
   { HTTP_GET,  "/api/nodi/anello",      handleApiNodiAnello,         "le 48 mezz'ore in RAM da cui il pannello disegna la curva del nodo (null dove manca il campione)", "nodo=NOME" },
@@ -3038,7 +3062,7 @@ static const Rotta ROTTE[] = {
   { HTTP_GET,  "/api/wifi/stato",       nullptr,                     "connessione, rete, IP, nome host, portale aperto, esito dell'ultima prova di credenziali", "" },
   { HTTP_GET,  "/api/wifi/reti",        nullptr,                     "reti WiFi vicine (scansione asincrona: risponde in_corso finche' non ha finito)", "nuova=1 per rifarla" },
   { HTTP_GET,  "/api/nodi/config",      nullptr,                     "la configurazione di un nodo decisa dall'hub: revisione, in attesa di conferma, intervallo, ogni quanti risvegli chiede, soglia di batteria, deep sleep, entro quanto arriva (in nodi_config.cpp)", "nodo=NOME" },
-  { HTTP_POST, "/api/nodi/config",      nullptr,                     "cambia la configurazione di un nodo: la riceve alla sua prossima richiesta. I campi assenti restano come sono. 409 se il nodo non ha mai chiesto (firmware senza configurazione remota)", "nodo=NOME, intervallo=s, ogni=1..24, soglia_mv=0|3000..4200, sonno=0|1, riavvia=1" },
+  { HTTP_POST, "/api/nodi/config",      nullptr,                     "cambia la configurazione di un nodo: la riceve alla sua prossima richiesta. I campi assenti restano come sono. 409 se il nodo non ha mai chiesto (firmware senza configurazione remota)", "nodo=NOME, intervallo=s, ogni=1..24, soglia_mv=0|3000..4200, sonno=0|1, riavvia=1, azzera=1, dissocia=1" },
   { HTTP_GET,  "/api/aggiorna",         nullptr,                     "aggiornamento automatico: variante, versione, modo, esito dell'ultimo controllo, versione disponibile, versione scartata, firmware da confermare (in aggiorna.cpp)", "" },
   { HTTP_POST, "/api/aggiorna",         nullptr,                     "modo dell'aggiornamento automatico, ogni quante ore controllare, a che ora installare di notte", "modo=spento|avvisa|notte, ogni_h=1..48, ora=0..23" },
   { HTTP_POST, "/api/aggiorna/controlla", nullptr,                   "legge subito il manifest firmato (accoda: lo fa il loop)", "" },

@@ -634,6 +634,8 @@ non protegge l'HELLO, perché il broadcast ESP-NOW non si può cifrare. E
 convinto di essere associato (oggi serve un power-cycle).
 **Dal 2026-10-11 entrambe le cose sono dentro la voce 11**: la revisione è il
 `seq` del COMMAND, salvata in NVS sul nodo, e *dissociati* è uno dei flag.
+**FATTA il 2026-12-12** (hub `v95`, nodo `v26`): il Dimentica accoda la
+dissociazione e toglie il nodo solo quando conferma (Fase 7).
 
 ### 37. La pagina del nodo promette uno storico che a sonno acceso non arriva
 Con il deep sleep la RAM si azzera 288 volte al giorno, quindi i tre grafici a
@@ -679,9 +681,11 @@ aspettare la finestra di veglia e usare la pagina del nodo — cioè l'unica cos
 che il deep sleep rende difficile è proprio configurarlo.
 **Stato**: **in corso dal 2026-12-12.** Passi 1-4 fatti (hub `v94`, nodo a
 muro `v24`): l'hub tiene la configurazione per nodo, il nodo la chiede e la
-applica — intervallo, N, sonno, soglia di batteria, riavvia. Provato sul nodo
-a muro; manca la prova in sonno sul nodo a batteria (ancora `v21`), poi nome,
-altitudine per nodo e credenziali WiFi. Progetto e diario in
+applica — intervallo, N, sonno, soglia di batteria, riavvia; dalla sera
+stessa (hub `v95`, nodo `v26`) anche **azzera contatori** e **dissociati**.
+Provati sul nodo a muro; in sonno provata la richiesta sul nodo a batteria
+(`v25`). Mancano la prova di dissociati, poi nome, altitudine per nodo e
+credenziali WiFi. Progetto e diario in
 `docs/Stazione-Meteo.md`, Fase 7.
 **Il meccanismo**: niente finestra fissa. Ogni N risvegli il nodo, dopo il DATA,
 manda una **richiesta** (`LINK_MSG_CONFIG_REQ`, tipo nuovo, struct invariata);

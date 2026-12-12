@@ -99,6 +99,16 @@
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v26 2026-12-12  due azioni nuove dall'hub: AZZERA i contatori
+//                   diagnostici (risvegli, consegne, scansioni, letture,
+//                   richieste), e DISSOCIATI: conferma all'hub, dimentica
+//                   l'hub e si riavvia, cosi' torna a cercarne uno e resta
+//                   raggiungibile 5 minuti. La richiesta dichiara di saperlo
+//                   fare (LINK_CFG_SA_DISSOCIARSI): a un nodo v24/v25 l'hub
+//                   non la manda, perche' la ignorerebbe e verrebbe
+//                   dimenticato restando convinto di essere associato
+//                   E la latenza della richiesta precedente sta in RTC
+//                   memory: in sonno arrivava sempre "0 = mai"
 //   v25 2026-12-12  in sonno chiede la configurazione a OGNI risveglio (N=1)
 //                   e aspetta 30 ms invece di 100. Il 12 di prima veniva da
 //                   una stima di 30 ms d'attesa; misurati 3-8 ms, chiedere
@@ -198,7 +208,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v25";
+static const char FW_VERSION[] = "v26";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -480,6 +490,11 @@ static const uint16_t CFG_SOGLIA_MAX   = 4200;
 static uint32_t s_cfgRev      = 0;                  // revisione applicata (NVS)
 static uint8_t  s_cfgOgni     = CFG_OGNI_DEFAULT;   // NVS
 static uint16_t s_cfgSogliaMv = 0;                  // 0 = nessuna (NVS)
+// "Azzera contatori" (v26) non si esegue dentro configApplica(): li' si e'
+// a meta' ciclo, e azzerare le consegne prima che cicloRisveglio() chieda
+// "ho consegnato?" farebbe partire una scansione dei canali per niente. Si
+// segna e si esegue a fine giro (azzeraSeChiesto()).
+static bool     s_azzeraChiesto = false;
 // Attraverso il sonno: quanti risvegli dall'ultima richiesta, e il
 // moltiplicatore che la allontana quando l'hub non risponde (backoff: un hub
 // spento non deve costare una richiesta a ogni ciclo). Partono a zero solo
@@ -1160,11 +1175,8 @@ static void configChiedi() {
     if (s_rtcCfgConta++ % ogni) return;
     timeout = CONFIG_TIMEOUT_SONNO_MS;
   }
-  link_message_t stato = {};
-  stato.seq        = s_cfgRev;
-  stato.value[0]   = (float)s_intervalloS;
-  stato.value[1]   = (float)s_cfgOgni;
-  stato.battery_mv = s_sleepOn ? LINK_CFG_SONNO : 0;
+  link_message_t stato;
+  configStato(stato);
   link_message_t risposta = {};
   const int esito = hub_chiedi_config(&stato, &risposta, timeout);
   if (esito == 1) {
@@ -1175,6 +1187,36 @@ static void configChiedi() {
   } else if (esito == 0 && s_rtcCfgPasso < 8) {
     s_rtcCfgPasso *= 2;
   }
+}
+
+// La richiesta porta i valori IN VIGORE (contratto in EspNowLink.h) e le
+// capacita': da v26 il nodo sa dissociarsi.
+static void configStato(link_message_t& stato) {
+  stato = {};
+  stato.seq        = s_cfgRev;
+  stato.value[0]   = (float)s_intervalloS;
+  stato.value[1]   = (float)s_cfgOgni;
+  stato.battery_mv = (s_sleepOn ? LINK_CFG_SONNO : 0) | LINK_CFG_SA_DISSOCIARSI;
+}
+
+// Azzera i contatori diagnostici, chiesto dall'hub (v26). Non tocca niente
+// che serva a funzionare: associazione, canale, sequenza, risvegli muti di
+// fila (s_rtcFailRun, che decide l'uscita di sicurezza), boot_count.
+static void azzeraSeChiesto() {
+  if (!s_azzeraChiesto) return;
+  s_azzeraChiesto = false;
+  s_wakeTot = s_wakeOk = s_scanOk = 0;
+  s_reads = s_readErrors = 0;
+  s_rtcReads = s_rtcErrors = s_rtcSent = s_rtcFail = 0;
+  hub_azzera_contatori();
+  Preferences p;
+  if (p.begin("meteonode", false)) {
+    p.putULong("w_tot", 0);
+    p.putULong("w_ok", 0);
+    p.putULong("ch_scan", 0);
+    p.end();
+  }
+  Serial.println(F("[config] contatori azzerati dall'hub"));
 }
 
 // Applica una configurazione dall'hub. Non ci si fida dei numeri: ognuno
@@ -1206,6 +1248,33 @@ static void configApplica(const link_message_t& r) {
   Serial.printf("[config] applicata rev %lu: %lu s, chiede ogni %lu, soglia %lu mV, sonno %s\n",
                 (unsigned long)r.seq, (unsigned long)interv, (unsigned long)ogni,
                 (unsigned long)soglia, sonno ? "si" : "no");
+
+  if (r.battery_mv & LINK_CFG_AZ_AZZERA) s_azzeraChiesto = true;
+
+  // Dissociati (v26). L'hub dimentica questo nodo solo quando vede la
+  // revisione confermata, quindi PRIMA si conferma -- con una richiesta che
+  // porta gia' la revisione nuova, ripetuta finche' l'hub non risponde (una
+  // risposta vuol dire che la richiesta e' arrivata) -- e POI si dimentica
+  // l'hub. Al contrario, l'hub resterebbe con un nodo che non gli parla piu'.
+  // Il riavvio fa ripartire ESP-NOW da capo: HELLO, che l'hub non accetta
+  // piu' finche' non si apre la finestra di associazione. Per il nodo a
+  // batteria sono anche 5 minuti di WiFi: raggiungibile proprio quando non
+  // e' piu' di nessuno.
+  if (r.battery_mv & LINK_CFG_AZ_DISSOCIATI) {
+    link_message_t stato, risposta;
+    bool confermato = false;
+    for (int i = 0; i < 3 && !confermato; i++) {
+      configStato(stato);
+      confermato = hub_chiedi_config(&stato, &risposta, CONFIG_TIMEOUT_MS) == 1;
+    }
+    Serial.printf("[config] dissociazione chiesta dall'hub (conferma %s): dimentico l'hub e riparto\n",
+                  confermato ? "arrivata" : "NON arrivata");
+    s_rtcHubMacOk = false;
+    memset(s_rtcHubMac, 0, sizeof(s_rtcHubMac));
+    s_rtcMagic = 0;
+    delay(100);
+    ESP.restart();
+  }
 
   // Riavvia: un riavvio VERO, cioe' per il nodo a batteria anche i 5 minuti
   // di veglia con WiFi e OTA -- e' cosi' che da lontano lo si rende
@@ -1912,6 +1981,9 @@ static void cicloRisveglio() {
     ESP.restart();
   }
 
+  // Dopo i contatori di questo risveglio, cosi' l'azzeramento li prende tutti.
+  azzeraSeChiesto();
+
   // L'hub ha spento il deep sleep (v24, "svegliati"): invece di riaddormentarsi
   // si riparte dalla strada normale, con WiFi, pagina e OTA. Il magic azzerato
   // e' cio' che fa prendere al boot quella strada.
@@ -2046,6 +2118,7 @@ void loop() {
     s_lastReadMs = millis();
     if (s_powered && (s_ahtOk || s_bmpOk)) {
       readAndPrint();
+      azzeraSeChiesto();   // v26: a giro finito, mai a meta'
     } else if (s_powered && s_reads == 0) {
       // Nessuno dei due ha risposto all'init: riprova ogni tanto invece di
       // restare muto, cosi' si puo' ritoccare una saldatura a scheda accesa e

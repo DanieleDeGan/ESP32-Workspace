@@ -15,6 +15,12 @@ struct Voce {
 };
 static Voce s_voci[REMOTE_MAX_NODES] = {};
 
+// Una dissociazione confermata, da eseguire dal loop(). Una sola alla volta
+// basta: il nodo conferma con tre richieste a pochi ms, il loop() le prende
+// tutte prima di un altro nodo.
+static uint8_t s_daDimenticare[6] = {0};
+static bool    s_daDimenticareOk  = false;
+
 // Quello che va in NVS: niente revNodo ne' ultimaRichiesta, che si
 // reimparano alla prima richiesta. Una struct a se' e non NodoCfg, cosi'
 // aggiungere un campo di sola RAM non rende illeggibile quello salvato.
@@ -105,6 +111,17 @@ void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
   const bool primaVolta = !c.noto;
   c.ultimaRichiesta = rtctime_now();
   c.revNodo = req.seq;
+  c.saDissociarsi = (req.battery_mv & LINK_CFG_SA_DISSOCIARSI) != 0;
+
+  // Dissociazione confermata: il nodo ha la revisione che la chiedeva e sta
+  // per dimenticare l'hub. Lo si dimentica anche qui, dal loop() (vedi
+  // nodicfg_loop): se restasse nel registro, al suo HELLO la libreria gli
+  // risponderebbe WELCOME anche a finestra chiusa, e saremmo da capo.
+  if (c.noto && req.seq == c.rev && c.rev > 0 && (c.azioni & LINK_CFG_AZ_DISSOCIATI)) {
+    memcpy(s_daDimenticare, mac, 6);
+    s_daDimenticareOk = true;
+    return;
+  }
 
   const uint16_t intNodo  = (isfinite(req.value[0]) && req.value[0] > 0) ? (uint16_t)req.value[0] : 0;
   const uint8_t  ogniNodo = (isfinite(req.value[1]) && req.value[1] > 0) ? (uint8_t)req.value[1] : 1;
@@ -158,6 +175,48 @@ bool nodicfg_set(const uint8_t mac[6], uint16_t intervalloS, uint8_t ogni,
   return true;
 }
 
+void nodicfg_dimentica(const uint8_t mac[6]) {
+  Voce* v = trova(mac, false);
+  if (v) *v = {};
+  char k[13];
+  chiave(mac, k);
+  Preferences p;
+  if (p.begin(NS, false)) {
+    if (p.isKey(k)) p.remove(k);
+    p.end();
+  }
+}
+
+bool nodicfg_dissocia(const uint8_t mac[6], const char** errore) {
+  Voce* v = trova(mac, false);
+  const char* e = nullptr;
+  if (!v || !v->c.noto) e = "il nodo non ha mai chiesto una configurazione";
+  else if (!v->c.saDissociarsi)
+    e = v->c.ultimaRichiesta ? "il firmware del nodo non sa dissociarsi (serve MeteoNode_C3 v26)"
+                             : "il nodo non ha ancora chiesto da quando l'hub e' acceso: riprova fra un ciclo";
+  if (e) { if (errore) *errore = e; return false; }
+  const NodoCfg& c = v->c;
+  return nodicfg_set(mac, c.intervalloS, c.ogni, c.sogliaMv, c.sonno,
+                     c.azioni | LINK_CFG_AZ_DISSOCIATI, errore);
+}
+
+void nodicfg_loop() {
+  if (!s_daDimenticareOk) return;
+  s_daDimenticareOk = false;
+  uint8_t mac[6];
+  memcpy(mac, s_daDimenticare, 6);
+  char nome[24] = "?";
+  for (int i = 0; i < remote_count(); i++) {
+    RemoteNode n;
+    if (remote_get(i, &n) && memcmp(n.mac, mac, 6) == 0) { snprintf(nome, sizeof(nome), "%s", n.nome); break; }
+  }
+  const bool ok = remote_forget(mac);
+  nodicfg_dimentica(mac);
+  char d[80];
+  snprintf(d, sizeof(d), "%s: dissociato su sua conferma%s", nome, ok ? "" : " (non era nel registro)");
+  app_evento("config_nodo", d);
+}
+
 // ---------------------------------------------------------------------
 //  Rotte: GET/POST /api/nodi/config?nodo=NOME
 // ---------------------------------------------------------------------
@@ -183,6 +242,9 @@ static void jsonConfig(const RemoteNode& n, const NodoCfg* c) {
     j += ",\"soglia_mv\":" + String(c->sogliaMv);
     j += ",\"sonno\":"; j += c->sonno ? "true" : "false";
     j += ",\"riavvia\":"; j += (c->azioni & LINK_CFG_AZ_RIAVVIA) ? "true" : "false";
+    j += ",\"azzera\":"; j += (c->azioni & LINK_CFG_AZ_AZZERA) ? "true" : "false";
+    j += ",\"dissocia\":"; j += (c->azioni & LINK_CFG_AZ_DISSOCIATI) ? "true" : "false";
+    j += ",\"sa_dissociarsi\":"; j += c->saDissociarsi ? "true" : "false";
     // Quanto puo' metterci al massimo un cambio ad arrivare: un nodo che
     // dorme chiede una volta ogni N risvegli. La UI lo dice prima di salvare.
     const uint32_t attesa = c->sonno ? (uint32_t)c->ogni * c->intervalloS : c->intervalloS;
@@ -227,15 +289,25 @@ static void handleSet() {
   const bool     sonno      = srv.hasArg("sonno") ? srv.arg("sonno").toInt() != 0 : c.sonno;
   uint16_t azioni = c.azioni;
   if (srv.arg("riavvia") == "1") azioni |= LINK_CFG_AZ_RIAVVIA;
+  if (srv.arg("azzera") == "1")  azioni |= LINK_CFG_AZ_AZZERA;
+  if (srv.arg("dissocia") == "1") {
+    if (!c.saDissociarsi) {
+      srv.send(409, "text/plain", "il nodo non sa dissociarsi (serve MeteoNode_C3 v26, e una sua richiesta da quando l'hub e' acceso)");
+      return;
+    }
+    azioni |= LINK_CFG_AZ_DISSOCIATI;
+  }
   const char* err = nullptr;
   if (!nodicfg_set(mac, intervallo, ogni, soglia, sonno, azioni, &err)) {
     srv.send(400, "text/plain", err ? err : "valori non validi");
     return;
   }
-  char d[120];
-  snprintf(d, sizeof(d), "%s: rev %lu, %u s, chiede ogni %u, soglia %u mV, sonno %s%s", n.nome,
+  char d[160];
+  snprintf(d, sizeof(d), "%s: rev %lu, %u s, chiede ogni %u, soglia %u mV, sonno %s%s%s%s", n.nome,
            (unsigned long)(c.rev > c.revNodo ? c.rev : c.revNodo) + 1, intervallo, ogni, soglia,
-           sonno ? "si" : "no", (azioni & LINK_CFG_AZ_RIAVVIA) ? ", riavvia" : "");
+           sonno ? "si" : "no", (azioni & LINK_CFG_AZ_RIAVVIA) ? ", riavvia" : "",
+           (azioni & LINK_CFG_AZ_AZZERA) ? ", azzera" : "",
+           (azioni & LINK_CFG_AZ_DISSOCIATI) ? ", dissociati" : "");
   app_evento("config_nodo", d);
   nodicfg_get(mac, &c);
   jsonConfig(n, &c);

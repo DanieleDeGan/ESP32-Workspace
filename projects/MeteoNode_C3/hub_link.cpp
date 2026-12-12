@@ -317,8 +317,13 @@ void     hub_seq_set(uint32_t seq) { Link_Node_SetSeq(seq); }
 uint32_t hub_seq_get()             { return Link_Node_GetSeq(); }
 
 // --- configurazione dall'hub, passo 1: la misura della latenza ------------
-static uint32_t s_cfgRichieste = 0, s_cfgRisposte = 0, s_cfgTimeout = 0, s_cfgLatMax = 0;
-static int32_t  s_cfgLat = 0;
+// In RTC memory (v26): la richiesta riporta la latenza della PRECEDENTE, e in
+// RAM quella si perdeva a ogni risveglio -- il nodo a batteria mandava sempre
+// "0 = mai", cioe' proprio la latenza in sonno, quella che conta, dall'hub
+// non si vedeva. Cosi' anche i contatori proseguono attraverso il sonno.
+// Ripartono da zero solo col power-cycle (o con "azzera" dall'hub).
+RTC_DATA_ATTR static uint32_t s_cfgRichieste = 0, s_cfgRisposte = 0, s_cfgTimeout = 0, s_cfgLatMax = 0;
+RTC_DATA_ATTR static int32_t  s_cfgLat = 0;
 
 int hub_chiedi_config(link_message_t* stato, link_message_t* risposta, uint32_t timeout_ms) {
   if (!s_ready || !Link_Node_IsPaired() || stato == nullptr) return -1;
@@ -342,6 +347,15 @@ uint32_t hub_cfg_risposte()       { return s_cfgRisposte; }
 uint32_t hub_cfg_timeout()        { return s_cfgTimeout; }
 int32_t  hub_cfg_latenza_ms()     { return s_cfgLat; }
 uint32_t hub_cfg_latenza_max_ms() { return s_cfgLatMax; }
+
+// L'azione "azzera contatori" dall'hub (v26): solo i contatori, mai lo stato
+// del collegamento (associazione, canale, sequenza).
+void hub_azzera_contatori() {
+  s_ok = s_fail = 0;
+  s_ripartenze = 0;
+  s_cfgRichieste = s_cfgRisposte = s_cfgTimeout = s_cfgLatMax = 0;
+  s_cfgLat = 0;
+}
 
 uint32_t hub_sent_ok()   { return s_ok; }
 uint32_t hub_sent_fail() { return s_fail; }

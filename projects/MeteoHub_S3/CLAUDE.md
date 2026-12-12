@@ -84,6 +84,16 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   alte. `nodicfg_begin()` va **dopo** `remote_begin()`: le risposte pronte si
   agganciano ai peer del registro. In NVS si scrive solo se il blob cambia, e
   il blob ha una struct sua (`Blob`, con magic) separata da `NodoCfg`.
+- **Dimentica = dissociazione** (`v95`): `POST /api/nodi/dimentica` per un nodo
+  che dichiara `LINK_CFG_SA_DISSOCIARSI` (MeteoNode_C3 `v26`) accoda
+  `LINK_CFG_AZ_DISSOCIATI` e risponde 202; il nodo conferma e
+  `nodicfg_loop()`, dal `loop()` dopo `remote_loop()`, fa `remote_forget()` e
+  `nodicfg_dimentica()`. Mai `remote_forget()` da dentro `nodicfg_on_req()`:
+  gira dentro `remote_loop()`, che tiene un puntatore alla tabella dei nodi.
+  `subito=1` toglie senza aspettare. La capacità sta solo in RAM: dopo un
+  riavvio dell'hub la si reimpara alla prima richiesta del nodo, e prima di
+  quella la dissociazione è rifiutata (409) e il Dimentica toglie subito.
+  `POST /api/nodi/config` accetta anche `azzera=1` e `dissocia=1`.
 - **Le richieste di configurazione dei nodi** (`v92`, 2026-12-12, passo 1
   della Fase 7): `remote_loop()`, subito dopo `Link_Hub_Poll()`, preleva una
   `CONFIG_REQ` per giro e risponde con un COMMAND «niente» (stessa revisione),

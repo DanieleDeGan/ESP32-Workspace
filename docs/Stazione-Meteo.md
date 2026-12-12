@@ -3188,6 +3188,38 @@ batteria può stare sui ~100 ms.
 - **Non ancora provati**: la richiesta ogni N risvegli in sonno, il riavvio
   chiesto dall'hub e la soglia di batteria — servono il nodo a batteria in
   `v24`. Nome e azzera/dissociati restano al passo 5 e oltre.
+- **In sonno PROVATO la sera stessa** (nodo a batteria `v25`, OTA alle 19:41):
+  richiesta alle 19:51:32 in pieno deep sleep, risposta senza timeout. Ma la
+  latenza dal nodo arrivava sempre «0 = mai»: il valore della richiesta
+  precedente stava in RAM e il risveglio lo azzerava. Dalla `v26` è in RTC
+  memory, insieme ai contatori delle richieste.
+
+**Azzera contatori e dissociati FATTI il 2026-12-12** (hub `v95`, nodo
+`v26`). Due azioni nuove nel byte alto dei flag (`LINK_CFG_AZ_AZZERA`,
+`LINK_CFG_AZ_DISSOCIATI`).
+- **Azzera**: risvegli, consegne, scansioni, letture, statistiche delle
+  richieste e ripartenze ESP-NOW. Non si esegue dentro `configApplica()` ma a
+  fine giro: lì si è a metà ciclo, e azzerare le consegne prima che
+  `cicloRisveglio()` chieda «ho consegnato?» farebbe partire una scansione
+  dei canali. Non tocca associazione, canale, sequenza, `s_rtcFailRun`,
+  `boot_count`; `hello_ok/ko` li tiene `EspNowLink` e restano. **Provato sul
+  nodo a muro**: applicata alle 20:00, confermata alle 20:05.
+- **Dissociati** chiude la voce 36. Il «Dimentica» dell'hub, per un nodo che
+  sa dissociarsi, **accoda l'ordine** (202 con `entro_s`) invece di togliere
+  subito il nodo. Il nodo lo applica, **conferma** con una richiesta che porta
+  già la revisione nuova (fino a tre volte, finché l'hub risponde), dimentica
+  l'hub e si riavvia; l'hub lo toglie dal registro quando vede la conferma —
+  dal `loop()` (`nodicfg_loop`), non da dentro `remote_loop()`, che tiene un
+  puntatore alla tabella che `remote_forget()` compatta. L'ordine conta: se
+  l'hub dimenticasse per primo, il nodo continuerebbe a trasmettere nel vuoto
+  con l'ACK radio che gli dice che va tutto bene; se restasse nel registro, al
+  suo HELLO la libreria risponderebbe WELCOME anche a finestra chiusa.
+- **La capacità va dichiarata**: un nodo che non conosce un'azione la ignora
+  e conferma la revisione. Per *dissociati* sarebbe il guaio di prima, quindi
+  la richiesta porta `LINK_CFG_SA_DISSOCIARSI` (byte basso) e l'hub non manda
+  l'ordine a chi non lo dichiara — `subito=1` toglie senza aspettare, per un
+  nodo che non chiederà più.
+- **Da provare**: dissociati, quando si può riassociare subito il nodo.
 
 **Le regole del progetto di agosto che restano**, più due nuove:
 

@@ -322,6 +322,23 @@ La richiesta porta i valori in vigore (contratto in `EspNowLink.h`).
   applicati e confermati, risposte in 3-8 ms. Il nodo a batteria è ancora
   `v21`: la parte in sonno non è ancora stata vista su hardware.
 
+**Azioni dalla `v26`**: la richiesta dichiara `LINK_CFG_SA_DISSOCIARSI`.
+- **`LINK_CFG_AZ_AZZERA`**: `configApplica()` alza solo `s_azzeraChiesto`;
+  l'azzeramento lo fa `azzeraSeChiesto()` **a fine giro** (in `loop()` dopo
+  `readAndPrint()`, in `cicloRisveglio()` prima del controllo del sonno),
+  perché a metà ciclo azzererebbe `hub_sent_ok()` prima che il ciclo chieda
+  «ho consegnato?» e partirebbe una scansione dei canali per niente. Azzera
+  `w_tot`, `w_ok`, `ch_scan` (anche in NVS), letture, `s_rtc*` dei contatori e
+  `hub_azzera_contatori()`; non tocca associazione, canale, sequenza,
+  `s_rtcFailRun`, `boot_count`.
+- **`LINK_CFG_AZ_DISSOCIATI`**: prima la conferma (richiesta con la revisione
+  nuova, fino a tre volte finché l'hub risponde), poi `s_rtcHubMacOk = false`,
+  magic azzerato e `ESP.restart()`: si riparte con HELLO e, sul nodo a
+  batteria, con 5 minuti di WiFi. L'ordine conta, vedi la Fase 7.
+- **Latenza e statistiche delle richieste in RTC memory** (`hub_link.cpp`):
+  in RAM la latenza della richiesta precedente si perdeva a ogni risveglio e
+  il nodo a batteria mandava sempre «0 = mai».
+
 **Dove scrivere la logica**: nel `.ino` (misura, previsione, ciclo di sonno).
 `forecast.h`, `hub_link.*`, `rtc_time.*`, `net_ota.*`, `web_ui.*` sono
 boilerplate per compito.
