@@ -99,6 +99,15 @@
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v25 2026-12-12  in sonno chiede la configurazione a OGNI risveglio (N=1)
+//                   e aspetta 30 ms invece di 100. Il 12 di prima veniva da
+//                   una stima di 30 ms d'attesa; misurati 3-8 ms, chiedere
+//                   sempre costa ~+0,4 % di carica e un cambio arriva in un
+//                   ciclo invece che in un'ora. Sveglio non cambia niente
+//   v24 2026-12-12  applica la configurazione dall'hub (Fase 7 passi 3-4):
+//                   intervallo, N, sonno, soglia di batteria, riavvia
+//   v23 2026-12-12  chiede la configurazione dopo ogni DATA, solo da
+//                   sveglio, e misura la latenza (Fase 7 passo 1)
 //   v22 2026-12-02  ESP-NOW si ripara da solo sul nodo sempre acceso. Il
 //                   30/11, dopo un blackout, il nodo a muro e' rimasto 12 h
 //                   "in cerca dell'hub" sul canale giusto, e solo un
@@ -189,7 +198,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v24";
+static const char FW_VERSION[] = "v25";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -453,13 +462,18 @@ static bool     s_sleepOn = false;
 // bloccato), e una revisione PIU' ALTA di quella applicata si applica.
 //
 // Quanto si aspetta la risposta. Sveglio la radio e' accesa comunque; in
-// sonno ogni millisecondo e' carica, e 100 ms sono trenta volte i 3 ms veri.
+// sonno ogni millisecondo e' carica: misurati 3-8 ms (12/12, nodo a muro),
+// 30 ms sono quasi quattro volte il massimo visto. E' anche il costo del
+// caso peggiore, hub spento: ~+2,5 % su quel ciclo, poi il backoff lo dirada.
 static const uint32_t CONFIG_TIMEOUT_MS       = 500;
-static const uint32_t CONFIG_TIMEOUT_SONNO_MS = 100;
-// Ogni quanti risvegli un nodo che dorme chiede: a 300 s, 12 = una volta
-// l'ora. E' il ritardo massimo con cui un cambio arriva. Tetto stretto:
-// sbagliarlo si paga N cicli prima di poterlo correggere.
-static const uint8_t  CFG_OGNI_DEFAULT = 12;
+static const uint32_t CONFIG_TIMEOUT_SONNO_MS = 30;
+// Ogni quanti risvegli un nodo che dorme chiede. E' il ritardo massimo con
+// cui un cambio arriva. Default 1 (v25): con 3-8 ms di risposta chiedere a
+// ogni ciclo costa ~+0,4 % di carica (~5 ms a ~70 mA su ~84 mAs per ciclo),
+// e un "svegliati" arriva in 5 minuti invece che in un'ora. Era 12, scelto
+// su una stima di 30 ms d'attesa dal loop() dell'hub, superata dalla v93.
+// Tetto stretto: sbagliarlo si paga N cicli prima di poterlo correggere.
+static const uint8_t  CFG_OGNI_DEFAULT = 1;
 static const uint8_t  CFG_OGNI_MAX     = 24;
 static const uint16_t CFG_SOGLIA_MIN   = 3000;
 static const uint16_t CFG_SOGLIA_MAX   = 4200;

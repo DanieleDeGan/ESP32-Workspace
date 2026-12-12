@@ -3165,8 +3165,14 @@ batteria può stare sui ~100 ms.
   eseguite); se è più bassa c'è qualcosa in attesa e vince l'hub. API:
   `GET/POST /api/nodi/config?nodo=NOME`, 409 se il nodo non ha mai chiesto.
 - **Nodo**: sveglio chiede dopo ogni DATA (timeout 500 ms); in sonno ogni N
-  risvegli (default 12 = un'ora a 300 s, tetto 24, timeout 100 ms), con
-  backoff ×2 fino a ×8 se l'hub non risponde. Applica solo una revisione **più
+  risvegli (tetto 24), con backoff ×2 fino a ×8 se l'hub non risponde. **Dalla
+  `v25` N = 1 di default e timeout 30 ms** (erano 12 e 100 ms). Rifatto il
+  conto coi numeri veri (veglia 0,68 s a ~70 mA stimati ≈ 48 mAs, sonno
+  300 s a 0,12 mA ≈ 36 mAs, totale ~84 mAs per ciclo): una richiesta da
+  ~5 ms costa ~0,35 mAs, **+0,4 %** a ogni ciclo contro +0,03 % una volta
+  l'ora. La differenza vera è il ritardo di un cambio, 5 minuti contro
+  un'ora. Caso peggiore, hub spento: 30 ms = ~+2,5 % sul ciclo, diradato dal
+  backoff a uno ogni 8 (~+0,3 %). Applica solo una revisione **più
   alta**, riporta ogni numero nei suoi limiti, scrive la revisione in NVS per
   ultima e prima di un eventuale riavvio. Se l'hub gli spegne il sonno riparte
   con WiFi e OTA; da sveglio, sotto la soglia di batteria, torna a dormire.

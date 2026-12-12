@@ -299,7 +299,12 @@ legge anche dall'hub. In `/api/stato`: `config_richieste`, `config_risposte`,
 
 `configChiedi()` dopo ogni DATA consegnato: **sveglio** a ogni invio (timeout
 `CONFIG_TIMEOUT_MS` = 500), **in sonno** una volta ogni `s_cfgOgni` risvegli
-(default 12, tetto 24, timeout `CONFIG_TIMEOUT_SONNO_MS` = 100). Contatore e
+(default 1 dalla `v25`, era 12; tetto 24; timeout `CONFIG_TIMEOUT_SONNO_MS`
+= 30, era 100). Con 3-8 ms misurati chiedere a ogni ciclo costa ~+0,4 % di
+carica: il conto è nella Fase 7 di `docs/Stazione-Meteo.md`. **Trappola del
+default NVS**: `cfg_ogni` si scrive solo quando l'hub manda un valore
+diverso, quindi i nodi che non l'hanno mai ricevuto seguono il default del
+firmware caricato. Contatore e
 backoff (`s_rtcCfgConta`, `s_rtcCfgPasso`: ×2 a ogni timeout, fino a ×8) sono
 `RTC_DATA_ATTR`, quindi il primo risveglio dopo un power-cycle chiede sempre.
 La richiesta porta i valori in vigore (contratto in `EspNowLink.h`).

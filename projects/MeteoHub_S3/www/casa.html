@@ -548,7 +548,7 @@ function impOgni(sel){
   const s=+$('impInt').value||300;
   $('impOgni').innerHTML=[1,2,3,6,12,24].map(n=>'<option value="'+n+'">'+
     (n===1?'a ogni misura':'ogni '+durataTesto(n*s))+'</option>').join('');
-  $('impOgni').value=sel||12;
+  $('impOgni').value=sel||1;
 }
 function impVisibili(){
   const nodo=STATO.nodi.find(n=>IMP&&n.nome===IMP.nodo);
