@@ -524,7 +524,11 @@ let IMP=null, impTimer=null;
 const durataTesto=s=>s<90?Math.round(s)+' secondi':s<5400?Math.round(s/60)+' minuti':Math.round(s/3600*10)/10+' ore';
 function impStato(c){
   if(!c.noto) return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio).';
-  if(c.in_attesa) return '<b>In attesa:</b> il nodo ricever\u00e0 le impostazioni nuove entro circa '+durataTesto(c.arriva_entro_s)+'.';
+  // Due tempi diversi: il nodo RICEVE al prossimo contatto, ma qui risulta
+  // applicata solo quando lo DICHIARA, cioe' al contatto dopo ancora. Senza
+  // dirlo, "in attesa" restava sullo schermo il doppio di quanto promesso.
+  if(c.in_attesa) return '<b>In attesa:</b> il nodo ricever\u00e0 le impostazioni nuove entro circa '+durataTesto(c.arriva_entro_s)
+    +'; qui risulteranno applicate quando lo conferma, al contatto successivo (al massimo dopo '+durataTesto(2*c.arriva_entro_s)+').';
   return 'Impostazioni applicate dal nodo'+(c.ultima_richiesta?' (ultimo contatto '+esc(c.ultima_richiesta.slice(11,16))+').':'.');
 }
 function impMostra(c){

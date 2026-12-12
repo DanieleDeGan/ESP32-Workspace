@@ -3222,7 +3222,18 @@ batteria può stare sui ~100 ms.
   la richiesta porta `LINK_CFG_SA_DISSOCIARSI` (byte basso) e l'hub non manda
   l'ordine a chi non lo dichiara — `subito=1` toglie senza aspettare, per un
   nodo che non chiederà più.
-- **Da provare**: dissociati, quando si può riassociare subito il nodo.
+- **Dissociati PROVATO la sera stessa sul nodo a muro**: Dimentica alle
+  20:45:51 (202, rev 4); alla richiesta delle 20:50 il nodo ha confermato,
+  l'hub l'ha tolto dal registro (20:50:29) e ha cancellato la sua
+  configurazione, il nodo è ripartito senza hub (20:50:33) e l'hub lo
+  sentiva bussare (9 HELLO validi, «cerca un hub») senza riprenderlo a
+  finestra chiusa. Finestra aperta da `/api/pairing`: riassociato alle
+  20:51:03, e alla prima richiesta l'hub ha adottato la rev 4 del nodo. Nessun
+  dato perso. Si perdono, ed è atteso, lo storico in RAM del nodo sull'hub (il
+  trend a 3 ore riparte) e la posizione nell'elenco (rientra in fondo).
+- **`casa.html`**: lo stato «in attesa» ora dice i due tempi — il nodo riceve
+  entro un contatto, qui risulta applicata quando lo conferma, al contatto
+  dopo (fino al doppio).
 
 **`riavvia` provato la sera stessa sul nodo a batteria**: accodato alle
 20:10:27, il nodo l'ha ricevuto al risveglio, si è riavviato con WiFi e OTA,

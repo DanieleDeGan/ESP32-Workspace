@@ -734,7 +734,7 @@ muro `v24`): l'hub tiene la configurazione per nodo, il nodo la chiede e la
 applica — intervallo, N, sonno, soglia di batteria, riavvia; dalla sera
 stessa (hub `v95`, nodo `v26`) anche **azzera contatori** e **dissociati**.
 Provati sul nodo a muro; in sonno provata la richiesta sul nodo a batteria
-(`v25`). Mancano la prova di dissociati, poi nome, altitudine per nodo e
+(`v25`); dissociati provato sul nodo a muro. Mancano nome, altitudine per nodo e
 credenziali WiFi; poi l'aggiornamento dei nodi dal manifest (voce 48). Progetto e diario in
 `docs/Stazione-Meteo.md`, Fase 7.
 **Il meccanismo**: niente finestra fissa. Ogni N risvegli il nodo, dopo il DATA,
