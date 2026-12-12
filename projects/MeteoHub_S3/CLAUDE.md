@@ -25,6 +25,7 @@ CDC, deep sleep, OTA, scritture su SD, default NVS) `docs/Trappole-Hardware.md`.
 | `variante.h` | **quale hub si compila**: `HUB_SENZA_PANNELLO` (0 = con e-ink, 1 = solo web UI) e `HUB_PIN_SD_CS` (21 = Sense, 43 = XIAO semplice con modulo SD su D6). Incluso da `.ino`, `web_ui.cpp` e `sd_logger.cpp` |
 | `net_cfg.h/.cpp` | **le credenziali in NVS** (da `v84`, namespace `rete`): WiFi con la copia precedente per la prova, login web, password OTA, nome host. `secrets.h` le **semina** solo al primo avvio, poi vince la NVS |
 | `aggiorna.h/.cpp` | **l'hub si aggiorna da solo** (`v88`): manifest firmato su GitHub Pages, download HTTPS con verifica SHA-256, conferma del firmware nuovo dopo 2 minuti sani (altrimenti il bootloader torna indietro e la versione resta scartata). Rotte `/api/aggiorna*`, interfaccia in fondo a `/update` |
+| `nodi_config.h/.cpp` | **la configurazione dei nodi decisa dall'hub** (`v94`, Fase 7 passi 3-4): revisione, intervallo, N, soglia di batteria, sonno e azioni per nodo, in NVS (`nodicfg`), risposta pronta consegnata al task di `EspNowLink`. Rotte `GET/POST /api/nodi/config` |
 | `aggiorna_chiave.h` | la chiave **pubblica** ECDSA P-256 con cui si verifica il manifest (impronta `60545b61a0efb348`). La privata non entra mai nel repo |
 | `tools/pubblica.py` | compila senza `secrets.h`, cerca i segreti nei `.bin`, carica la Release e **poi** il manifest firmato su `DanieleDeGan/meteohub-firmware`. `--prova` non pubblica niente; `--guasto` produce un firmware che riparte prima di confermarsi, per provare il rollback |
 | `secrets.h.example` | credenziali: si copia in `secrets.h`, **gitignorato**. Da `v84` **facoltativo**: senza, la scheda apre il portale e il `.bin` non contiene segreti |
@@ -73,8 +74,16 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   nodi. Se il task non parte si torna alla risposta dal `loop()`
   (`config.auto_risposta` in `/api/nodi` dice quale). **`/api/prova/blocco`
   con meno di 60 s** non è più una prova del watchdog fallita: il diario
-  scrive «blocco breve» (nel sorgente dopo la `v93`, da pubblicare con la
-  prossima versione).
+  scrive «blocco breve» (dalla `v94`).
+- **La configurazione dei nodi** (`v94`, 2026-12-12, `nodi_config.*`):
+  `remote_loop()` passa ogni richiesta a `nodicfg_on_req()`, che **adotta** i
+  valori del nodo se la sua revisione è ≥ di quella dell'hub e altrimenti
+  lascia la risposta in attesa; `nodicfg_set()` (da `POST /api/nodi/config`)
+  alza la revisione oltre il massimo fra la sua e quella del nodo. Le azioni
+  (riavvia) valgono una volta sola perché il nodo applica solo revisioni più
+  alte. `nodicfg_begin()` va **dopo** `remote_begin()`: le risposte pronte si
+  agganciano ai peer del registro. In NVS si scrive solo se il blob cambia, e
+  il blob ha una struct sua (`Blob`, con magic) separata da `NodoCfg`.
 - **Le richieste di configurazione dei nodi** (`v92`, 2026-12-12, passo 1
   della Fase 7): `remote_loop()`, subito dopo `Link_Hub_Poll()`, preleva una
   `CONFIG_REQ` per giro e risponde con un COMMAND «niente» (stessa revisione),

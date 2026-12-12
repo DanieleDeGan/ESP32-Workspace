@@ -44,6 +44,7 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `Link_Hub_SendCommandEx(mac, msg, tentativi, timeout)` | COMMAND con tentativi scelti: la risposta a una richiesta va con **uno solo** |
 | `Link_Hub_StartAutoReply()` | **l'unico task della libreria**, solo sull'hub e solo se chiesto: risponde alle `CONFIG_REQ` appena arrivano, senza aspettare il `loop()` |
 | `Link_Hub_SetConfigReply(mac, msg)` / `Link_Hub_AutoReplyStats(mac, …)` | la «risposta pronta» di un nodo (mandata se la revisione è diversa da quella del nodo, sennò «niente») e le statistiche delle risposte date |
+| `LINK_CFG_SONNO`, `LINK_CFG_AZ_RIAVVIA` | i flag del **contratto della configurazione** (2026-12-12, commento in `EspNowLink.h`): cosa significa ogni campo di `CONFIG_REQ` e della risposta. La libreria non li interpreta, ma sta qui perché hub e nodi lo leggano uguale |
 
 
 Libreria per reti di sensori/attuatori: una board fa da **hub** e riceve dati da

@@ -295,6 +295,28 @@ legge anche dall'hub. In `/api/stato`: `config_richieste`, `config_risposte`,
 - Primo dato, appena caricata: risposta in **4 ms** dal nodo, **1 ms**
   d'attesa sull'hub.
 
+## La configurazione dall'hub, passi 3-4: si applica (da `v24`, 2026-12-12)
+
+`configChiedi()` dopo ogni DATA consegnato: **sveglio** a ogni invio (timeout
+`CONFIG_TIMEOUT_MS` = 500), **in sonno** una volta ogni `s_cfgOgni` risvegli
+(default 12, tetto 24, timeout `CONFIG_TIMEOUT_SONNO_MS` = 100). Contatore e
+backoff (`s_rtcCfgConta`, `s_rtcCfgPasso`: ×2 a ogni timeout, fino a ×8) sono
+`RTC_DATA_ATTR`, quindi il primo risveglio dopo un power-cycle chiede sempre.
+La richiesta porta i valori in vigore (contratto in `EspNowLink.h`).
+- **`configApplica()`** solo se `risposta.seq > s_cfgRev`: clamp di ogni
+  valore, NVS solo per ciò che cambia (`intervallo`, `cfg_ogni`, `cfg_soglia`,
+  `sleep`), e **`cfg_rev` per ultima**, prima di un eventuale `ESP.restart()`:
+  è ciò che impedisce di riavviarsi due volte con la stessa risposta.
+- **Sonno spento dall'hub**: `cicloRisveglio()` non si riaddormenta, azzera
+  il magic e riparte dalla strada normale (WiFi, pagina, OTA).
+- **Soglia di batteria** (`cfg_soglia`, 0 = nessuna): da sveglio, se la
+  batteria misurata scende sotto, rimette `sleep` a vero da solo. Sul nodo a
+  muro non scatta mai (legge NAN).
+- In `/api/stato`: `config_rev`, `config_ogni`, `config_soglia_mv`.
+- **Provato sul nodo a muro** (v24 dalle 18:58): 300 → 120 → 300 s dall'hub,
+  applicati e confermati, risposte in 3-8 ms. Il nodo a batteria è ancora
+  `v21`: la parte in sonno non è ancora stata vista su hardware.
+
 **Dove scrivere la logica**: nel `.ino` (misura, previsione, ciclo di sonno).
 `forecast.h`, `hub_link.*`, `rtc_time.*`, `net_ota.*`, `web_ui.*` sono
 boilerplate per compito.

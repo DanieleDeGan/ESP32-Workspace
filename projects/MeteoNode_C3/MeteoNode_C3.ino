@@ -189,7 +189,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v23";
+static const char FW_VERSION[] = "v24";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -447,9 +447,31 @@ static const uint32_t RISVEGLI_MUTI_MAX = 5;
 // nuovo si comporta come prima finche' non glielo si chiede esplicitamente.
 static bool     s_sleepOn = false;
 
-// Quanto si aspetta la risposta dell'hub a una richiesta di configurazione
-// (v23, passo 1). Largo perche' qui si MISURA: sul nodo a muro non costa.
-static const uint32_t CONFIG_TIMEOUT_MS = 3000;
+// --- la configurazione dall'hub (v23 passo 1, v24 passo 2) -----------------
+// Il contratto dei campi e' in EspNowLink.h. Il nodo chiede, l'hub risponde
+// sempre (dal task della libreria: 3 ms misurati anche col loop() dell'hub
+// bloccato), e una revisione PIU' ALTA di quella applicata si applica.
+//
+// Quanto si aspetta la risposta. Sveglio la radio e' accesa comunque; in
+// sonno ogni millisecondo e' carica, e 100 ms sono trenta volte i 3 ms veri.
+static const uint32_t CONFIG_TIMEOUT_MS       = 500;
+static const uint32_t CONFIG_TIMEOUT_SONNO_MS = 100;
+// Ogni quanti risvegli un nodo che dorme chiede: a 300 s, 12 = una volta
+// l'ora. E' il ritardo massimo con cui un cambio arriva. Tetto stretto:
+// sbagliarlo si paga N cicli prima di poterlo correggere.
+static const uint8_t  CFG_OGNI_DEFAULT = 12;
+static const uint8_t  CFG_OGNI_MAX     = 24;
+static const uint16_t CFG_SOGLIA_MIN   = 3000;
+static const uint16_t CFG_SOGLIA_MAX   = 4200;
+static uint32_t s_cfgRev      = 0;                  // revisione applicata (NVS)
+static uint8_t  s_cfgOgni     = CFG_OGNI_DEFAULT;   // NVS
+static uint16_t s_cfgSogliaMv = 0;                  // 0 = nessuna (NVS)
+// Attraverso il sonno: quanti risvegli dall'ultima richiesta, e il
+// moltiplicatore che la allontana quando l'hub non risponde (backoff: un hub
+// spento non deve costare una richiesta a ogni ciclo). Partono a zero solo
+// con il power-cycle, quindi il primo risveglio dopo un'accensione chiede.
+RTC_DATA_ATTR static uint16_t s_rtcCfgConta = 0;
+RTC_DATA_ATTR static uint8_t  s_rtcCfgPasso = 1;
 
 // Quanto resta sveglio dopo un'accensione vera prima di cominciare a dormire.
 // E' LA VIA DI RIENTRO: un nodo che dorme non risponde all'OTA, quindi deve
@@ -529,6 +551,11 @@ static void settingsLoad() {
   s_wakeOk      = p.getULong("w_ok", 0);
   s_canaleNoto  = (uint8_t)p.getULong("canale", 0);
   s_scanOk      = p.getULong("ch_scan", 0);
+  s_cfgRev      = p.getULong("cfg_rev", 0);
+  s_cfgOgni     = p.getUChar("cfg_ogni", CFG_OGNI_DEFAULT);
+  s_cfgSogliaMv = p.getUShort("cfg_soglia", 0);
+  if (s_cfgOgni < 1 || s_cfgOgni > CFG_OGNI_MAX) s_cfgOgni = CFG_OGNI_DEFAULT;
+  if (s_cfgSogliaMv && (s_cfgSogliaMv < CFG_SOGLIA_MIN || s_cfgSogliaMv > CFG_SOGLIA_MAX)) s_cfgSogliaMv = 0;
 
   // Il nome impostato a mano vince su tutto. Se la chiave non c'e' o il
   // valore non e' valido, s_nome resta vuoto e nodeName() ricade sul fisso
@@ -1095,13 +1122,86 @@ static void readAndPrint() {
                      bmpRead ? hPa  : NAN,
                      isnan(battV) ? 0 : (uint16_t)(battV * 1000.0f));
 
-  // La configurazione dall'hub, PASSO 1 (v23): si chiede e si misura quanto
-  // ci mette l'hub a rispondere. SOLO da sveglio, cioe' sul nodo a muro, dove
-  // la radio e' accesa comunque e aspettare non costa niente: sul nodo a
-  // batteria ogni millisecondo di attesa e' carica, e quanto concederne lo si
-  // decide coi numeri che escono da qui. Timeout largo apposta: interessa
-  // anche la coda lunga (refresh dell'e-ink, controllo degli aggiornamenti).
-  if (consegnato && !s_sleepOn) hub_chiedi_config(CONFIG_TIMEOUT_MS);
+  // La soglia di batteria (v24): un nodo lasciato SVEGLIO col WiFi consuma
+  // ~70 mA e svuota una cella in meno di un giorno. Nessun limite di tempo,
+  // ma uno di carica: sotto la soglia torna a dormire da solo. Solo dove la
+  // batteria si misura davvero (BATTERY_ADC_ENABLED); il nodo a muro legge NAN.
+  if (!s_sleepOn && s_cfgSogliaMv && !isnan(battV) && battV * 1000.0f < s_cfgSogliaMv) {
+    Serial.printf("[config] batteria %.0f mV sotto la soglia di %u: torno a dormire\n",
+                  battV * 1000.0f, s_cfgSogliaMv);
+    s_sleepOn = true;
+    Preferences p;
+    if (p.begin("meteonode", false)) { p.putBool("sleep", true); p.end(); }
+  }
+
+  if (consegnato) configChiedi();
+}
+
+// La richiesta di configurazione (v24): sveglio dopo ogni DATA, in sonno
+// una volta ogni N risvegli (piu' di rado se l'hub non ha risposto).
+static void configChiedi() {
+  uint32_t timeout = CONFIG_TIMEOUT_MS;
+  if (s_sleepOn) {
+    const uint16_t ogni = (uint16_t)s_cfgOgni * s_rtcCfgPasso;
+    if (s_rtcCfgConta++ % ogni) return;
+    timeout = CONFIG_TIMEOUT_SONNO_MS;
+  }
+  link_message_t stato = {};
+  stato.seq        = s_cfgRev;
+  stato.value[0]   = (float)s_intervalloS;
+  stato.value[1]   = (float)s_cfgOgni;
+  stato.battery_mv = s_sleepOn ? LINK_CFG_SONNO : 0;
+  link_message_t risposta = {};
+  const int esito = hub_chiedi_config(&stato, &risposta, timeout);
+  if (esito == 1) {
+    s_rtcCfgPasso = 1;
+    // Solo una revisione PIU' ALTA: "niente" ha la stessa, e una risposta
+    // ripetuta o vecchia non deve rieseguire le azioni.
+    if (risposta.seq > s_cfgRev) configApplica(risposta);
+  } else if (esito == 0 && s_rtcCfgPasso < 8) {
+    s_rtcCfgPasso *= 2;
+  }
+}
+
+// Applica una configurazione dall'hub. Non ci si fida dei numeri: ognuno
+// torna dentro i limiti del nodo. In NVS si scrive solo cio' che cambia.
+static void configApplica(const link_message_t& r) {
+  uint32_t interv = isfinite(r.value[0]) ? (uint32_t)r.value[0] : s_intervalloS;
+  if (interv < INTERVALLO_MIN_S) interv = INTERVALLO_MIN_S;
+  if (interv > INTERVALLO_MAX_S) interv = INTERVALLO_MAX_S;
+  uint32_t ogni = isfinite(r.value[1]) ? (uint32_t)r.value[1] : s_cfgOgni;
+  if (ogni < 1) ogni = 1;
+  if (ogni > CFG_OGNI_MAX) ogni = CFG_OGNI_MAX;
+  uint32_t soglia = isfinite(r.value[2]) ? (uint32_t)r.value[2] : 0;
+  if (soglia && (soglia < CFG_SOGLIA_MIN || soglia > CFG_SOGLIA_MAX)) soglia = s_cfgSogliaMv;
+  const bool sonno = (r.battery_mv & LINK_CFG_SONNO) != 0;
+
+  Preferences p;
+  if (p.begin("meteonode", false)) {
+    if (interv != s_intervalloS)  { s_intervalloS = interv; p.putULong("intervallo", interv); }
+    if (ogni != s_cfgOgni)        { s_cfgOgni = (uint8_t)ogni; p.putUChar("cfg_ogni", s_cfgOgni); }
+    if (soglia != s_cfgSogliaMv)  { s_cfgSogliaMv = (uint16_t)soglia; p.putUShort("cfg_soglia", s_cfgSogliaMv); }
+    if (sonno != s_sleepOn)       { s_sleepOn = sonno; p.putBool("sleep", sonno); }
+    // La revisione PER ULTIMA e sempre: e' cio' che impedisce di rieseguire
+    // le azioni, quindi deve essere scritta prima di un eventuale riavvio.
+    s_cfgRev = r.seq;
+    p.putULong("cfg_rev", r.seq);
+    p.end();
+  }
+  s_rtcCfgConta = 1;   // la prossima richiesta fra N risvegli: confermera' la revisione
+  Serial.printf("[config] applicata rev %lu: %lu s, chiede ogni %lu, soglia %lu mV, sonno %s\n",
+                (unsigned long)r.seq, (unsigned long)interv, (unsigned long)ogni,
+                (unsigned long)soglia, sonno ? "si" : "no");
+
+  // Riavvia: un riavvio VERO, cioe' per il nodo a batteria anche i 5 minuti
+  // di veglia con WiFi e OTA -- e' cosi' che da lontano lo si rende
+  // aggiornabile. Il magic azzerato fa prendere al boot la strada normale.
+  if (r.battery_mv & LINK_CFG_AZ_RIAVVIA) {
+    Serial.println(F("[config] riavvio chiesto dall'hub"));
+    s_rtcMagic = 0;
+    delay(100);
+    ESP.restart();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,6 +1256,9 @@ void app_get_snapshot(app_snapshot_t &out) {
   out.cfg_timeout     = hub_cfg_timeout();
   out.cfg_latenza_ms  = hub_cfg_latenza_ms();
   out.cfg_latenza_max = hub_cfg_latenza_max_ms();
+  out.cfg_rev         = s_cfgRev;
+  out.cfg_ogni        = s_cfgOgni;
+  out.cfg_soglia_mv   = s_cfgSogliaMv;
 }
 
 // ---------------------------------------------------------------------------
@@ -1791,6 +1894,16 @@ static void cicloRisveglio() {
     }
     s_rtcFailRun = 0;
     s_rtcMagic   = 0;
+    delay(50);
+    ESP.restart();
+  }
+
+  // L'hub ha spento il deep sleep (v24, "svegliati"): invece di riaddormentarsi
+  // si riparte dalla strada normale, con WiFi, pagina e OTA. Il magic azzerato
+  // e' cio' che fa prendere al boot quella strada.
+  if (!s_sleepOn) {
+    Serial.println(F("[config] l'hub mi vuole sveglio: riparto con il WiFi"));
+    s_rtcMagic = 0;
     delay(50);
     ESP.restart();
   }

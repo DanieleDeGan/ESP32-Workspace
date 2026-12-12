@@ -677,9 +677,12 @@ riceve **al suo prossimo risveglio**.
 **Perché qui**: oggi per cambiare quel numero bisogna staccare la batteria,
 aspettare la finestra di veglia e usare la pagina del nodo — cioè l'unica cosa
 che il deep sleep rende difficile è proprio configurarlo.
-**Stato**: **progettata di nuovo il 2026-10-11**, pronta da implementare,
-in attesa del via. Il progetto completo è in `docs/Stazione-Meteo.md`, Fase 7,
-sezione *«Revisione del 2026-10-11»*.
+**Stato**: **in corso dal 2026-12-12.** Passi 1-4 fatti (hub `v94`, nodo a
+muro `v24`): l'hub tiene la configurazione per nodo, il nodo la chiede e la
+applica — intervallo, N, sonno, soglia di batteria, riavvia. Provato sul nodo
+a muro; manca la prova in sonno sul nodo a batteria (ancora `v21`), poi nome,
+altitudine per nodo e credenziali WiFi. Progetto e diario in
+`docs/Stazione-Meteo.md`, Fase 7.
 **Il meccanismo**: niente finestra fissa. Ogni N risvegli il nodo, dopo il DATA,
 manda una **richiesta** (`LINK_MSG_CONFIG_REQ`, tipo nuovo, struct invariata);
 l'hub **risponde sempre** con un COMMAND — la configurazione, o *«niente»* — e il

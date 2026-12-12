@@ -132,6 +132,23 @@
  .agg .nuova{color:var(--acc);font-weight:650}
  .agg .male{color:var(--ko)}
 
+ /* --- impostazioni del nodo ------------------------------------------- */
+ .impbtn{margin-top:10px;background:none;border:0;color:var(--acc);font:inherit;font-size:.85rem;
+  cursor:pointer;padding:0}
+ dialog{border:0;border-radius:16px;padding:0;max-width:440px;width:calc(100% - 24px);
+  background:var(--card);color:var(--tx);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+ dialog::backdrop{background:rgba(0,0,0,.45)}
+ .dlg{padding:18px}
+ .dlg h3{margin:0 0 4px;font-size:1.1rem}
+ .dlg label{display:block;font-size:.85rem;color:var(--dim);margin:14px 0 5px}
+ .dlg select{width:100%;padding:9px;border-radius:10px;border:1px solid var(--bordo);
+  background:var(--bg);color:var(--tx);font:inherit}
+ .dlg .riga{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:.92rem}
+ .dlg .riga input{width:20px;height:20px}
+ .dlg .stato{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:.88rem;margin-top:10px;line-height:1.45}
+ .dlg .aiuto{font-size:.78rem;color:var(--dim);margin-top:5px;line-height:1.4}
+ .dlg .bottoni{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+
  /* --- piede ----------------------------------------------------------- */
  footer{margin-top:1.8rem;font-size:.8rem;color:var(--dim)}
  footer nav{display:flex;flex-wrap:wrap;gap:.4rem 1rem;margin-top:.6rem}
@@ -188,6 +205,38 @@
   <button class="btn primo" id="aggInstalla" type="button" hidden>Installa</button>
  </div>
 </div>
+
+<dialog id="dlgImp"><form class="dlg" method="dialog" id="formImp">
+ <h3 id="impTitolo">Impostazioni</h3>
+ <div class="stato" id="impStato">lettura&hellip;</div>
+ <label for="impInt">Ogni quanto misura</label>
+ <select id="impInt">
+  <option value="60">ogni minuto</option><option value="120">ogni 2 minuti</option>
+  <option value="300">ogni 5 minuti</option><option value="600">ogni 10 minuti</option>
+  <option value="900">ogni 15 minuti</option><option value="1800">ogni 30 minuti</option>
+  <option value="3600">ogni ora</option>
+ </select>
+ <div class="riga"><input type="checkbox" id="impSonno"><label for="impSonno" style="margin:0;color:var(--tx)">Risparmio batteria: dorme fra una misura e l&rsquo;altra</label></div>
+ <div class="aiuto">Spento, il nodo resta acceso col WiFi: si raggiunge in rete e si aggiorna, ma a batteria dura poco.</div>
+ <div id="impSoloSonno">
+  <label for="impOgni">Mentre dorme, controlla le novit&agrave; dall&rsquo;hub</label>
+  <select id="impOgni"></select>
+  <div class="aiuto">&Egrave; anche il ritardo massimo con cui arriva un cambio. Pi&ugrave; spesso costa un po&rsquo; di batteria.</div>
+ </div>
+ <div id="impSoloBatt">
+  <label for="impSoglia">Se lasciato sveglio, torna a dormire quando la batteria scende sotto</label>
+  <select id="impSoglia">
+   <option value="0">mai (nessuna soglia)</option><option value="3500">3,50 V</option>
+   <option value="3600">3,60 V</option><option value="3700">3,70 V</option><option value="3800">3,80 V</option>
+  </select>
+ </div>
+ <div class="riga"><input type="checkbox" id="impRiavvia"><label for="impRiavvia" style="margin:0;color:var(--tx)">Riavvia il nodo appena riceve le impostazioni</label></div>
+ <div class="aiuto">Un nodo a batteria, riavviato, resta raggiungibile in rete per 5 minuti.</div>
+ <div class="bottoni">
+  <button class="btn" value="annulla" type="submit">Chiudi</button>
+  <button class="btn primo" id="impSalva" type="button">Salva</button>
+ </div>
+</form></dialog>
 
 <footer>
  <div id="hub"></div>
@@ -325,6 +374,9 @@ function disegnaNodi(d){
               '</span></div>' : '')+
           (n.batteria_livello!=null?'<div style="margin-top:8px">'+battIcona(n.batteria_livello,n.batteria_mv)+'</div>':'')
         : '<div class="dim" style="margin-top:12px">Nessuna misura da quando l’hub si è acceso.</div>')+
+      // Solo per i nodi che sanno ricevere una configurazione: l'hub lo sa
+      // perche' ne hanno chiesta almeno una (n.config non e' null).
+      (n.config?'<button class="impbtn" type="button" data-imp="'+esc(n.nome)+'">Impostazioni \u203a</button>':'')+
       '</div>';
   }).join('');
 }
@@ -460,6 +512,78 @@ $('aggInstalla').onclick=async()=>{
     }catch(e){ /* sta riavviando: e' normale */ }
   }
   aggOcc=false; $('aggTesto').innerHTML='<span class="male">L\u2019hub non \u00e8 ancora tornato dopo 4 minuti: ricarica la pagina fra poco.</span>';
+};
+
+// ---------------------------------------------------------------------
+// Impostazioni di un nodo (/api/nodi/config): l'hub le tiene, il nodo le
+// riceve alla sua prossima richiesta. Finche' non conferma, la finestra lo
+// dice: un nodo che dorme puo' metterci fino a un'ora.
+// ---------------------------------------------------------------------
+let IMP=null, impTimer=null;
+const durataTesto=s=>s<90?Math.round(s)+' secondi':s<5400?Math.round(s/60)+' minuti':Math.round(s/3600*10)/10+' ore';
+function impStato(c){
+  if(!c.noto) return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio).';
+  if(c.in_attesa) return '<b>In attesa:</b> il nodo ricever\u00e0 le impostazioni nuove entro circa '+durataTesto(c.arriva_entro_s)+'.';
+  return 'Impostazioni applicate dal nodo'+(c.ultima_richiesta?' (ultimo contatto '+esc(c.ultima_richiesta.slice(11,16))+').':'.');
+}
+function impMostra(c){
+  IMP=c;
+  $('impStato').innerHTML=impStato(c);
+  if(!c.noto){ $('impSalva').disabled=true; return; }
+  $('impSalva').disabled=false;
+  const int=$('impInt');
+  if(![...int.options].some(o=>+o.value===c.intervallo_s)) int.insertAdjacentHTML('beforeend','<option value="'+c.intervallo_s+'">ogni '+c.intervallo_s+' s</option>');
+  int.value=c.intervallo_s;
+  $('impSonno').checked=c.sonno;
+  $('impSoglia').value=c.soglia_mv;
+  if(![...$('impSoglia').options].some(o=>+o.value===c.soglia_mv)) $('impSoglia').insertAdjacentHTML('beforeend','<option value="'+c.soglia_mv+'">'+fmt(c.soglia_mv/1000,2)+' V</option>');
+  $('impSoglia').value=c.soglia_mv;
+  impOgni(c.ogni);
+  $('impRiavvia').checked=false;
+  impVisibili();
+}
+// Le scelte di N dicono il TEMPO, non il numero: "una volta l'ora" si capisce,
+// "ogni 12 risvegli" no.
+function impOgni(sel){
+  const s=+$('impInt').value||300;
+  $('impOgni').innerHTML=[1,2,3,6,12,24].map(n=>'<option value="'+n+'">'+
+    (n===1?'a ogni misura':'ogni '+durataTesto(n*s))+'</option>').join('');
+  $('impOgni').value=sel||12;
+}
+function impVisibili(){
+  const nodo=STATO.nodi.find(n=>IMP&&n.nome===IMP.nodo);
+  $('impSoloSonno').hidden=!$('impSonno').checked;
+  $('impSoloBatt').hidden=!(nodo&&nodo.batteria_livello!=null);
+}
+$('impInt').onchange=()=>impOgni(+$('impOgni').value);
+$('impSonno').onchange=impVisibili;
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-imp]'); if(!b) return;
+  const nome=b.dataset.imp;
+  $('impTitolo').textContent='Impostazioni di '+nome;
+  $('impStato').textContent='lettura\u2026';
+  $('dlgImp').showModal();
+  const leggi1=()=>leggiJson('/api/nodi/config?nodo='+encodeURIComponent(nome)).then(c=>{
+    // Mentre si sta scegliendo, si aggiorna solo lo stato, non i campi.
+    if(IMP&&IMP.nodo===c.nodo&&$('dlgImp').open){ IMP=c; $('impStato').innerHTML=impStato(c); }
+    else impMostra(c);
+  }).catch(err=>{$('impStato').innerHTML='<span class="male">'+esc(err.message)+'</span>';});
+  IMP=null; leggi1();
+  clearInterval(impTimer); impTimer=setInterval(()=>{ if($('dlgImp').open) leggi1(); else clearInterval(impTimer); },10000);
+});
+$('impSalva').onclick=async()=>{
+  if(!IMP) return;
+  const int=+$('impInt').value, ogni=+$('impOgni').value, sonno=$('impSonno').checked;
+  // Un intervallo lungo E' anche il tempo per cambiare idea: lo si dice prima.
+  const entro=sonno?ogni*int:int;
+  if(sonno && entro>=1800 && !confirm('Con queste impostazioni un cambio successivo pu\u00f2 metterci fino a '+durataTesto(entro)+' ad arrivare al nodo. Salvare?')) return;
+  const q=new URLSearchParams({nodo:IMP.nodo,intervallo:int,ogni:ogni,sonno:sonno?1:0,soglia_mv:$('impSoglia').value});
+  if($('impRiavvia').checked) q.set('riavvia','1');
+  $('impSalva').disabled=true;
+  const r=await fetch('/api/nodi/config?'+q,{method:'POST'}).catch(()=>null);
+  $('impSalva').disabled=false;
+  if(!r||!r.ok){ $('impStato').innerHTML='<span class="male">'+esc(r?await r.text():'hub non raggiungibile')+'</span>'; return; }
+  impMostra(await r.json());
 };
 
 function aggiornaAdesso(){

@@ -534,6 +534,9 @@ static void handleStato() {
   j += F(",\"config_timeout\":"); j += s.cfg_timeout;
   j += F(",\"config_latenza_ms\":"); j += s.cfg_latenza_ms;
   j += F(",\"config_latenza_max_ms\":"); j += s.cfg_latenza_max;
+  j += F(",\"config_rev\":"); j += s.cfg_rev;
+  j += F(",\"config_ogni\":"); j += s.cfg_ogni;
+  j += F(",\"config_soglia_mv\":"); j += s.cfg_soglia_mv;
   j += F(",\"hello_ok\":");     j += s.hello_ok;
   j += F(",\"hello_ko\":");     j += s.hello_ko;
   j += F(",\"uptime\":");        j += millis() / 1000;

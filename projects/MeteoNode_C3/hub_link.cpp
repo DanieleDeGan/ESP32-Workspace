@@ -320,16 +320,11 @@ uint32_t hub_seq_get()             { return Link_Node_GetSeq(); }
 static uint32_t s_cfgRichieste = 0, s_cfgRisposte = 0, s_cfgTimeout = 0, s_cfgLatMax = 0;
 static int32_t  s_cfgLat = 0;
 
-int hub_chiedi_config(uint32_t timeout_ms) {
-  if (!s_ready || !Link_Node_IsPaired()) return -1;
-  link_message_t req = {};
-  req.seq = 0;                       // revisione applicata: nessuna, finche' non c'e' il passo 2
-  req.value[0] = NAN;                // (passo 2: durata del sonno in vigore)
-  req.value[1] = NAN;                // (passo 2: ogni quanti risvegli si chiede)
-  req.value[2] = (float)s_cfgLat;    // la latenza della risposta PRECEDENTE
-  link_message_t risposta;
+int hub_chiedi_config(link_message_t* stato, link_message_t* risposta, uint32_t timeout_ms) {
+  if (!s_ready || !Link_Node_IsPaired() || stato == nullptr) return -1;
+  stato->value[2] = (float)s_cfgLat;    // la latenza della risposta PRECEDENTE
   uint32_t lat = 0;
-  const int r = Link_Node_RequestConfig(&req, &risposta, timeout_ms, &lat);
+  const int r = Link_Node_RequestConfig(stato, risposta, timeout_ms, &lat);
   if (r < 0) return r;
   s_cfgRichieste++;
   if (r == 1) {

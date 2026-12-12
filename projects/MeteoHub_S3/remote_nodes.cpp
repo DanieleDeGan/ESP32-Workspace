@@ -1,4 +1,5 @@
 #include "remote_nodes.h"
+#include "nodi_config.h"   // la configurazione dei nodi (Fase 7, passo 2)
 #include "rtc_time.h"
 #include "forecast.h"
 
@@ -627,6 +628,9 @@ void remote_loop() {
           if (attesa > r->cfgAttesaMaxMs) r->cfgAttesaMaxMs = attesa;
         }
       }
+      // Passo 2: la configurazione. Adozione dei valori del nodo, o conferma
+      // di una revisione mandata; la risposta pronta la aggiorna nodi_config.
+      nodicfg_on_req(mac, req);
       if (r) {
         const int32_t lat = isfinite(req.value[2]) ? (int32_t)req.value[2] : 0;
         if (lat != 0) {

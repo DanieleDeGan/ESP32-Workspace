@@ -3149,6 +3149,40 @@ coda (refresh e-ink, HTTPS) prima di scegliere N per il nodo a batteria.
 provato bloccando il `loop()` 20 s: risposta in 3 ms. Il timeout del nodo a
 batteria può stare sui ~100 ms.
 
+**Passi 3 e 4 FATTI il 2026-12-12** (hub `v94` + nodo `v24`, caricati alle
+18:57 sull'hub e sul nodo a muro): la configurazione vera.
+- **Il contratto dei campi** sta in `EspNowLink.h` («IL CONTRATTO DELLA
+  CONFIGURAZIONE»), perché hub e nodi lo leggano uguale. Richiesta: `seq` =
+  revisione applicata, `value[0]` intervallo, `value[1]` N, `value[2]` latenza
+  precedente, `battery_mv` = flag di stato (`LINK_CFG_SONNO`). Risposta: stessi
+  campi, `value[2]` = soglia di batteria, e in `battery_mv` anche le azioni
+  (`LINK_CFG_AZ_RIAVVIA`).
+- **Hub** (`nodi_config.*`): per nodo revisione, intervallo, N, soglia, sonno,
+  azioni; in NVS (namespace `nodicfg`, una chiave per MAC) solo se cambia. La
+  risposta pronta la manda il task della libreria (`Link_Hub_SetConfigReply`).
+  Regola 6 applicata così: se la richiesta porta una revisione **≥** di quella
+  dell'hub, l'hub adotta i valori del nodo (e le azioni, se c'erano, risultano
+  eseguite); se è più bassa c'è qualcosa in attesa e vince l'hub. API:
+  `GET/POST /api/nodi/config?nodo=NOME`, 409 se il nodo non ha mai chiesto.
+- **Nodo**: sveglio chiede dopo ogni DATA (timeout 500 ms); in sonno ogni N
+  risvegli (default 12 = un'ora a 300 s, tetto 24, timeout 100 ms), con
+  backoff ×2 fino a ×8 se l'hub non risponde. Applica solo una revisione **più
+  alta**, riporta ogni numero nei suoi limiti, scrive la revisione in NVS per
+  ultima e prima di un eventuale riavvio. Se l'hub gli spegne il sonno riparte
+  con WiFi e OTA; da sveglio, sotto la soglia di batteria, torna a dormire.
+- **Interfaccia**: finestra «Impostazioni» per nodo in `www/casa.html` (la
+  home dell'hub senza pannello). Le scelte di N si leggono in tempo («una
+  volta l'ora»), e oltre 30 minuti di ritardo possibile chiede conferma.
+- **Provato sul nodo a muro**: alla prima richiesta l'hub ha adottato 300 s,
+  rev 0; impostati 120 s (rev 1) applicati al DATA successivo e confermati a
+  quello dopo, poi rimessi 300 s (rev 2), confermati alle 19:12. Risposte in
+  3-8 ms, nessun timeout. Da sveglio la conferma arriva quindi fino a **due**
+  intervalli dopo il salvataggio: il nodo applica a un invio e lo dichiara al
+  successivo (la UI oggi promette uno solo: da ritoccare).
+- **Non ancora provati**: la richiesta ogni N risvegli in sonno, il riavvio
+  chiesto dall'hub e la soglia di batteria — servono il nodo a batteria in
+  `v24`. Nome e azzera/dissociati restano al passo 5 e oltre.
+
 **Le regole del progetto di agosto che restano**, più due nuove:
 
 1. **Il nodo non si fida del numero che riceve**: clamp sempre, lato nodo.

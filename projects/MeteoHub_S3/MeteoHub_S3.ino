@@ -98,6 +98,7 @@
 #include "pages.h"        // il modello delle pagine: cosa mostrare e quando
 #include "messages.h"     // il messaggio attivo (NVS) e il suo archivio (SD)
 #include "aggiorna.h"     // l'hub si aggiorna da solo dal manifest firmato (v88)
+#include "nodi_config.h"  // la configurazione dei nodi decisa dall'hub (v94)
 #include "cielo.h"        // la previsione VERA (Open-Meteo): il barometro di
                           // casa non sa che tempo fara', e questa lo sa
 #include "variante.h"      // HUB_SENZA_PANNELLO, HUB_PIN_SD_CS: quale hub si compila
@@ -200,7 +201,7 @@
 // quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
 // cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
 // il registro delle cadute in net_ota.cpp.
-static const char FW_VERSION[] = "v93";
+static const char FW_VERSION[] = "v94";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -4278,6 +4279,7 @@ void setup()
   cielo_begin();
   web_ui_begin();
   aggiorna_begin();
+  nodicfg_rotte();
   if (net_isConnected()) rtctime_onWifiConnected();
 
   // DOPO net_begin(): non perche' serva la connessione (Link_InitEx sta su col
@@ -4293,6 +4295,9 @@ void setup()
     // in casa (vedi la nota su HUB_CANALE). I nodi gia' adottati non ne hanno
     // bisogno: sono in NVS e il driver li riconosce a finestra chiusa.
     remote_pairing_close();
+    // Le configurazioni salvate: dopo remote_begin(), perche' le risposte
+    // pronte si agganciano ai peer del registro, che a questo punto c'e'.
+    nodicfg_begin();
     Serial.printf("[hub] in ascolto come %s sul canale %u, %d nodi noti\n",
                   HUB_NOME, (unsigned)net_channel(), remote_count());
     Serial.println("[hub] associazione CHIUSA: tieni premuto BOOT per aprirla.");

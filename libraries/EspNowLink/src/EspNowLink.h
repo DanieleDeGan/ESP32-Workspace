@@ -333,6 +333,31 @@ bool Link_Node_ResendLast(int max_attempts, uint32_t ack_timeout_ms);
 int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
                             uint32_t timeout_ms, uint32_t *latency_ms_out);
 
+/* -------------------------------------------------------------------------
+ *  IL CONTRATTO DELLA CONFIGURAZIONE (Fase 7, passo 2, 2026-12-12)
+ * -------------------------------------------------------------------------
+ *  Sta qui perche' devono leggerlo uguale l'hub e ogni nodo.
+ *
+ *  CONFIG_REQ (nodo -> hub):
+ *    seq        = revisione di configurazione APPLICATA (0 = mai)
+ *    value[0]   = intervallo / durata del sonno in vigore, secondi
+ *    value[1]   = ogni quanti risvegli chiede (N) in vigore
+ *    value[2]   = latenza della risposta precedente, ms (-1 non arrivata, 0 mai)
+ *    battery_mv = flag di STATO in vigore (LINK_CFG_SONNO)
+ *  COMMAND di risposta (hub -> nodo):
+ *    seq        = revisione; uguale a quella del nodo = "niente di nuovo"
+ *    value[0]   = intervallo / durata del sonno, secondi
+ *    value[1]   = N
+ *    value[2]   = soglia di batteria in mV sotto cui un nodo SVEGLIO torna a
+ *                 dormire da solo (0 = nessuna)
+ *    battery_mv = flag di stato + AZIONI, che valgono una volta sola: il nodo
+ *                 applica solo una revisione PIU' ALTA della sua, quindi una
+ *                 risposta ripetuta non riavvia due volte
+ *  Il nodo non si fida dei numeri: li riporta sempre dentro i suoi limiti.
+ */
+#define LINK_CFG_SONNO       0x0001u   /* stato: deep sleep acceso */
+#define LINK_CFG_AZ_RIAVVIA  0x0100u   /* azione: riavviati dopo aver applicato */
+
 /* ---------------------------------------------------------------------- */
 /* Ruolo hub/master                                                        */
 /* ---------------------------------------------------------------------- */

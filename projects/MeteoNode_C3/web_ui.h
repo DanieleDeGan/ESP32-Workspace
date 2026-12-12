@@ -113,6 +113,9 @@ struct app_snapshot_t {
   // configurazione dall'hub, passo 1 (v23): latenza della risposta
   uint32_t    cfg_richieste, cfg_risposte, cfg_timeout, cfg_latenza_max;
   int32_t     cfg_latenza_ms;
+  uint32_t    cfg_rev;        // revisione di configurazione applicata (v24)
+  uint8_t     cfg_ogni;       // ogni quanti risvegli chiede, in sonno
+  uint16_t    cfg_soglia_mv;  // soglia di batteria da sveglio, 0 = nessuna
   uint32_t    hello_ok;
   uint32_t    hello_ko;
 };

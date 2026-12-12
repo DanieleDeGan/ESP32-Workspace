@@ -149,7 +149,10 @@ uint8_t hub_scan_channels();
 // anche sull'hub senza toccare il nodo. La risposta oggi e' sempre "niente":
 // la configurazione vera arriva col passo 2.
 // Torna 1 risposta arrivata, 0 timeout, -1 richiesta non partita.
-int      hub_chiedi_config(uint32_t timeout_ms);
+// `stato` lo riempie lo sketch secondo il contratto di EspNowLink.h (seq =
+// revisione applicata, value[0] intervallo, value[1] N, battery_mv flag);
+// value[2], la latenza precedente, lo mette questa funzione.
+int      hub_chiedi_config(link_message_t* stato, link_message_t* risposta, uint32_t timeout_ms);
 uint32_t hub_cfg_richieste();
 uint32_t hub_cfg_risposte();
 uint32_t hub_cfg_timeout();
