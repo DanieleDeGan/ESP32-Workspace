@@ -22,8 +22,11 @@ CDC, deep sleep, OTA, scritture su SD, default NVS) `docs/Trappole-Hardware.md`.
 | `icone.h` | le icone 1 bit del pannello, **generate** da `tools/icone.py` — non si modificano a mano |
 | `net_ota.h/.cpp` | WiFi + ArduinoOTA + `/update`, variante con `net_server()` condiviso |
 | `web_ui.h/.cpp` | pagine servite dalla scheda, tabella delle rotte e API — gli stessi endpoint di `EnvNode_C3`, più quelli del pannello |
-| `secrets.h.example` | credenziali: si copia in `secrets.h`, **gitignorato** |
+| `variante.h` | **quale hub si compila**: `HUB_SENZA_PANNELLO` (0 = con e-ink, 1 = solo web UI) e `HUB_PIN_SD_CS` (21 = Sense, 43 = XIAO semplice con modulo SD su D6). Incluso da `.ino`, `web_ui.cpp` e `sd_logger.cpp` |
+| `net_cfg.h/.cpp` | **le credenziali in NVS** (da `v84`, namespace `rete`): WiFi con la copia precedente per la prova, login web, password OTA, nome host. `secrets.h` le **semina** solo al primo avvio, poi vince la NVS |
+| `secrets.h.example` | credenziali: si copia in `secrets.h`, **gitignorato**. Da `v84` **facoltativo**: senza, la scheda apre il portale e il `.bin` non contiene segreti |
 | `www/dashboard.html` | dashboard personalizzata dell'hub: confronto fra nodi, storico dai CSV, pressione/trend, salute della rete. **Non compilata**: si carica sulla card da `/pagine` (o dal vecchio `/dashboard-upload`) |
+| `www/casa.html` | **la home dell'hub senza pannello** (2026-12-12): fuori (Open-Meteo), i nodi a schede, previsione 12 h + 3 giorni, storico 24 h / 7 g (da `/api/nodi/serie`) e 30 g / 1 anno (da `/api/nodi/riepilogo`), pressione riportata al mare con lo scarto di `/api/nodi`. ECharts dal CDN con riserva SVG. Si carica sulla card come `dashboard`; `/pannello` e `/immagini` li aggiunge al piede solo se `/api/stato` dice `pannello: true`, ed è per questo che `controlla_piedi.py` non la controlla |
 | `www/batteria.html` | pagina della batteria dei nodi: adesso, giornata in corso, autonomia, curva SVG (**senza CDN**) e tabella dei giorni. **Sorgente unica**, da cui `batteria_page.h` si rigenera con `python www/gen_page.py batteria` |
 | `www/analisi.html` | pagina di analisi dei riepiloghi: sei viste, grafici **ECharts** dal CDN con la riserva SVG scritta a mano. **Sorgente unica**, da cui `analisi_page.h` si rigenera con `python www/gen_page.py analisi` |
 | `analisi_page.h` | generato dalla precedente, servito su `/analisi` — non si modifica a mano |
@@ -58,6 +61,107 @@ della radio, e quel compito lo fa ora la pagina messaggio, che si vede o non si
 vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
 
 **Vincoli e scelte da conoscere**:
+
+- **Credenziali in NVS e portale di configurazione** (`v84`, 2026-12-12,
+  `net_cfg.*` + `net_ota.cpp`). Nato per l'hub da regalare: lontano, va
+  riconfigurato senza ricompilare.
+  - **`secrets.h` semina, la NVS comanda.** Al primo avvio una chiave che in
+    NVS non c'è prende il valore compilato (il segnaposto di
+    `secrets.h.example` no: diventa vuoto). Poi **cambiare `secrets.h` non
+    cambia niente** su quella scheda: si va su `/wifi`. È voluto, ed è la
+    regola dei default NVS nel verso giusto: un `.bin` pubblico, compilato
+    senza `secrets.h`, caricato sopra una scheda configurata non le deve
+    cancellare la rete.
+  - **Il portale**: rete `MeteoHub-XXXX` (ultime cifre del MAC), password
+    `PORTALE_AP_PASS` in `variante.h` (default `meteohub`), DNS che risponde a
+    tutto con l'hub → il telefono apre `/wifi` da solo. Si apre **subito**
+    senza credenziali, **dopo 3 minuti** senza WiFi con le credenziali (modo
+    AP+STA: intanto si riprova la rete nota), si chiude **2 minuti** dopo che
+    il WiFi è tornato e nessuno è più collegato. Con qualcuno collegato al
+    portale niente tentativi STA (fanno girare la radio sui canali sotto chi
+    configura) e **niente riavvio** del watchdog dei 15 minuti.
+  - **La prova**: credenziali nuove salvate → l'hub si stacca e prova (dal
+    `loop()`, dopo aver risposto, o chi le manda dalla LAN non saprebbe mai se
+    sono arrivate). Collegato entro 40 s → confermate; no → **torna alle
+    precedenti**, e il diario scrive `wifi_configurato` con il motivo. Se la
+    scheda riparte a metà prova, la prova riprende al boot con lo stesso
+    criterio.
+  - **Si apre anche a mano** (`v85`): pulsante su `/wifi`, `POST
+    /api/wifi/portale?on=1`, resta aperto **10 minuti** anche col WiFi che
+    funziona (senza la scadenza la chiusura automatica lo spegnerebbe prima
+    che il telefono lo trovi). Chiuderlo a mano è rifiutato (409) se il WiFi
+    di casa non va.
+  - **Provato su hardware il 2026-12-12** (hub di casa, `v84`): primo avvio con
+    la NVS seminata da `secrets.h` → stesso IP, canale, impostazioni del
+    pannello identiche; password sbagliata da `/wifi` → `AUTH_FAIL`, ritorno
+    alla rete di prima a +47 s, diario con `wifi_configurato` e
+    `wifi_caduto`, nessun dato perso.
+  - **Il DNS che risponde a tutto NON basta a far aprire la pagina da sola**
+    (provato il 12/12 con la `v85`: rete collegata, reti elencate, ma la
+    pagina andava aperta a mano su `192.168.4.1/wifi`). Dalla `v86` il DHCP
+    annuncia anche l'URL del portale (`WiFi.AP.enableDhcpCaptivePortal()`,
+    opzione 114, RFC 8910), che è ciò che guardano i telefoni recenti; quell'URL
+    è la radice, quindi `handleRoot()` rimanda a `/wifi` le richieste che
+    arrivano dalla rete del portale.
+  - **E nemmeno così si apre da sola, su un Samsung** (`v86` e `v87`,
+    12/12): il telefono resta su «Connesso senza Internet». La `v87` dichiara
+    anche IP e DNS del portale con `softAPConfig()` (ipotesi: in AP+STA il
+    DHCP annunciava il DNS del router): è rimasta perché più corretta del
+    default, ma **non ha risolto**. Dall'hub tutto risponde giusto — misurato
+    dalla LAN: DNS che dà 192.168.4.1 a qualunque nome, `generate_204` con
+    `Host` falso → 302 a `/wifi` in 16 ms. **Deciso con l'utente di fermarsi
+    qui**: si arriva alla pagina toccando **«Gestisci router»** nei dettagli
+    della rete (apre il gateway, cioè l'hub) o aprendo `192.168.4.1`, ed è
+    ciò che va scritto sul biglietto. Se un giorno si riprende: controllare il
+    «DNS privato» del telefono, poi far annotare all'hub le richieste che
+    arrivano dal portale per vedere se le verifiche del telefono ci arrivano.
+  - **La ricerca delle reti falsava `canale_cambiato`**: durante la scansione
+    `WiFi.channel()` riporta il canale del momento, e il diario ha scritto
+    «da 13 a 1» e «da 1 a 13» in 5 s. Dalla `v86` `diarioCanale()` salta il
+    controllo mentre `WiFi.scanComplete() == WIFI_SCAN_RUNNING`.
+  - **Chiusura automatica provata** (`v85`): aperto a mano alle 08:47:35,
+    chiuso da solo alle 08:57:35, alla scadenza dei 10 minuti.
+  - **`/wifi` sta nel firmware e non è sostituibile**, come `/update` e
+    `/pagine`. Dal portale non chiede login (la protegge la password della
+    rete, e su un hub nuovo un login non c'è ancora); dalla LAN sì. La
+    password web non esce mai da `/api/wifi/stato`.
+  - **La scansione delle reti è asincrona**, ma la radio gira comunque sui
+    canali per 2-3 s: qualche DATA dei nodi può andare perso. È un'azione a
+    mano.
+
+- **Esiste una variante SENZA PANNELLO** (`variante.h`, 2026-12-12), nata per
+  un secondo impianto da regalare: stesso sketch, solo web UI.
+  - **Non basta staccare il pannello**: con BUSY flottante GxEPD2 aspetta il
+    suo timeout ad ogni refresh, il `loop()` resta fermo per secondi e il
+    driver ESP-NOW, che tiene **un solo DATA per nodo**, perde le misure. Col
+    flag il pannello non viene mai inizializzato (`setup()` apre l'SPI solo
+    per la card) e il `loop()` **esce subito dopo il blocco del pairing**:
+    tutto quello che viene dopo decide quando ridisegnare il vetro.
+    `telaSulPannello()` e `pannelloDorme()` sono comunque innocue, come rete
+    per un disegno aggiunto un domani fuori da quei rami.
+  - **Le rotte del pannello non si registrano** (`rottaDelPannello()` in
+    `web_ui.cpp`, per prefisso: `/pannello`, `/immagini`, `/api/pannello`,
+    `/api/immagini`, `/api/messaggio`, `/api/epd`) e quindi spariscono anche da
+    `/api/elenco` e da `/pagine`: la documentazione resta vera perché nasce
+    dalla stessa tabella. `/api/stato` porta `"pannello": true|false`, che la
+    dashboard deve leggere per non offrire link a pagine inesistenti.
+  - **Restano** CSV, riepiloghi, marea, previsione, diario, OTA, watchdog e il
+    tasto BOOT **lungo** (apre/chiude l'associazione); il BOOT breve non fa
+    niente. Tutto il codice di disegno resta compilato (è morto, non tolto):
+    una seconda copia dello sketch divergerebbe al primo ritocco.
+  - **La home di questa variante è `www/casa.html`** (passo 2, 2026-12-12),
+    da caricare sulla card come `dashboard`. Le altre pagine nel firmware
+    hanno ancora nel piede i link a `/pannello` e `/immagini`, che qui danno
+    404: si raggiungono solo da chi le cerca, ma vanno sistemate prima della
+    consegna.
+  - **Provata senza toccare la card** con un proxy locale che serve il file
+    dal repo e inoltra le GET `/api/*` all'hub vero, più Edge headless per gli
+    screenshot (`--host-resolver-rules="MAP cdn.jsdelivr.net 127.0.0.1:9"`
+    per vedere la riserva SVG). Il grafico si sceglie dall'indirizzo:
+    `/#v=2&p=30` (v: 0 T, 1 RH, 2 P; p: 1, 7, 30, 365 giorni).
+  - Compilazione senza toccare il file:
+    `--build-property "compiler.cpp.extra_flags=-DHUB_SENZA_PANNELLO=1"`
+    (con pannello 1.593.526 byte, senza 1.512.422).
 
 - **Il pannello e la microSD condividono il bus SPI** (SCK GPIO7/D8, MOSI
   GPIO9/D10; l'e-ink non usa MISO, gli basta un CS separato). Due conseguenze:

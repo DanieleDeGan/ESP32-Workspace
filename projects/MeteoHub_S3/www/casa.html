@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#101418">
+<title>Meteo di casa</title>
+<!--
+  casa.html - la home dell'hub SENZA PANNELLO (variante.h), pensata per chi
+  la stazione la guarda e basta: il meteo di adesso, la previsione, i grafici
+  storici. La diagnostica resta nelle pagine che esistono gia' (/batteria,
+  /analisi, /api), raggiungibili dal piede.
+
+  Si carica sulla card come pagina "dashboard" da /pagine: la scheda la serve
+  su `/`. Il file nel repo e' SOLO un sorgente (regola di CLAUDE.md): dopo ogni
+  modifica va ricaricato, un OTA non la cambia.
+
+  Gira anche sull'hub CON pannello: legge "pannello" da /api/stato e, se c'e',
+  aggiunge al piede /pannello e /immagini. Fuori di li' non dipende dalla
+  variante.
+
+  Grafici: ECharts dal CDN, scaricata dal BROWSER (la scheda serve solo HTML e
+  dati). Se non arriva entro 7 s si disegna in SVG scritto qui, e la pagina lo
+  dice: come /analisi. Le regole che valgono per ogni grafico del progetto:
+  un buco non si attraversa con una linea, un valore che manca e' null e mai
+  zero, l'asse porta l'ora vera.
+-->
+<style>
+ :root{
+  --bg:#f4f6f8; --card:#ffffff; --bordo:#e2e6ea; --tx:#15191d; --dim:#69737d;
+  --acc:#2f7bd8; --ok:#2e9e4f; --warn:#d48a1c; --ko:#d64545;
+  --s1:#2f7bd8; --s2:#e08a2a; --s3:#2e9e4f; --s4:#8a5cd6;
+  --ombra:0 1px 2px rgba(0,0,0,.05),0 4px 14px rgba(0,0,0,.05);
+ }
+ @media (prefers-color-scheme:dark){
+  :root{
+   --bg:#0f1317; --card:#181d22; --bordo:#262d34; --tx:#e9edf1; --dim:#8d97a1;
+   --acc:#5a9cf0; --ok:#4cc26c; --warn:#e8a33d; --ko:#ef6464;
+   --s1:#5a9cf0; --s2:#f0a04a; --s3:#4cc26c; --s4:#a985f0;
+   --ombra:none;
+  }
+ }
+ [hidden]{display:none!important}
+ *{box-sizing:border-box}
+ html{-webkit-text-size-adjust:100%}
+ body{margin:0;background:var(--bg);color:var(--tx);
+  font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+ .wrap{max-width:980px;margin:0 auto;padding:14px 14px 28px}
+ a{color:var(--acc);text-decoration:none}
+ h2{font-size:.78rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--dim);margin:1.6rem 0 .6rem}
+ .card{background:var(--card);border:1px solid var(--bordo);border-radius:16px;
+  padding:16px;box-shadow:var(--ombra)}
+ .dim{color:var(--dim)}
+ .num{font-variant-numeric:tabular-nums}
+
+ /* --- testata ------------------------------------------------------- */
+ header{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:4px 0 14px}
+ header h1{font-size:1.35rem;margin:0;font-weight:700}
+ header .agg{font-size:.82rem;color:var(--dim);text-align:right}
+ .avviso{background:color-mix(in srgb,var(--warn) 14%,var(--card));
+  border:1px solid color-mix(in srgb,var(--warn) 40%,var(--bordo));
+  border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:.9rem}
+
+ /* --- fuori (Open-Meteo) --------------------------------------------- */
+ .fuori{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+ .fuori .ico{width:64px;height:64px;color:var(--warn);flex:none}
+ .fuori .t{font-size:2.4rem;font-weight:700;line-height:1}
+ .fuori .cosa{font-size:1.05rem;font-weight:600}
+ .fuori .det{font-size:.85rem;color:var(--dim)}
+ .fuori .fra{margin-left:auto;text-align:right;font-size:.88rem}
+ .fuori .fra .ico{width:30px;height:30px;vertical-align:middle;color:var(--dim)}
+
+ /* --- nodi ------------------------------------------------------------ */
+ .nodi{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+ .nodo .nome{display:flex;align-items:center;gap:8px;font-weight:650}
+ .pallino{width:9px;height:9px;border-radius:50%;background:var(--dim);flex:none}
+ .pallino.ok{background:var(--ok)} .pallino.ko{background:var(--ko)}
+ .nodo .stato{margin-left:auto;font-size:.78rem;font-weight:500;color:var(--dim)}
+ .nodo .stato.ko{color:var(--ko);font-weight:650}
+ .nodo .grande{display:flex;align-items:flex-end;gap:14px;margin:10px 0 6px}
+ .nodo .temp{font-size:3rem;font-weight:700;line-height:.95;letter-spacing:-.02em}
+ .nodo .temp small{font-size:1.3rem;font-weight:600;color:var(--dim);margin-left:2px}
+ .nodo .mm{font-size:.82rem;color:var(--dim);line-height:1.35;padding-bottom:4px}
+ .nodo .righe{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+ .val{background:var(--bg);border-radius:10px;padding:8px 10px}
+ .val .e{font-size:.72rem;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+ .val .v{font-size:1.15rem;font-weight:650}
+ .val .v small{font-size:.8rem;font-weight:500;color:var(--dim)}
+ .trend{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:.88rem}
+ .trend .nw{white-space:nowrap}
+ .trend svg{width:18px;height:18px;flex:none;color:var(--acc)}
+ .batt{display:inline-flex;align-items:center;gap:4px;font-size:.78rem;color:var(--dim)}
+ .batt svg{display:block}
+ .batt.scarica{color:var(--ko);font-weight:650}
+
+ /* --- previsione ------------------------------------------------------ */
+ .ore{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+ .ora{flex:0 0 auto;min-width:56px;text-align:center;background:var(--bg);
+  border-radius:12px;padding:8px 6px;font-size:.8rem}
+ .ora .ico{width:26px;height:26px;color:var(--dim);display:block;margin:4px auto}
+ .ora b{font-size:.95rem}
+ .ora .p{color:var(--acc);font-size:.72rem;min-height:1em}
+ .giorni{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+ .giorno{background:var(--bg);border-radius:12px;padding:10px;text-align:center;font-size:.85rem}
+ .giorno .ico{width:34px;height:34px;color:var(--dim);display:block;margin:4px auto}
+
+ /* --- storico --------------------------------------------------------- */
+ .barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+ .seg{display:inline-flex;background:var(--bg);border-radius:10px;padding:3px;gap:2px}
+ .seg button{border:0;background:transparent;color:var(--tx);font:inherit;font-size:.85rem;
+  padding:6px 11px;border-radius:8px;cursor:pointer}
+ .seg button.on{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:650}
+ #grafico{width:100%;height:320px}
+ .riass{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.85rem;margin-top:8px}
+ .riass .c{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;
+  vertical-align:-1px}
+ .nota{font-size:.78rem;color:var(--dim);margin-top:8px}
+ svg.g text{fill:var(--dim);font-size:11px}
+ svg.g .asse{stroke:var(--bordo);stroke-width:1}
+
+ /* --- piede ----------------------------------------------------------- */
+ footer{margin-top:1.8rem;font-size:.8rem;color:var(--dim)}
+ footer nav{display:flex;flex-wrap:wrap;gap:.4rem 1rem;margin-top:.6rem}
+ .ico{display:inline-block}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+ <h1>Meteo di casa</h1>
+ <div class="agg" id="agg">lettura&hellip;</div>
+</header>
+
+<div class="avviso" id="avviso" hidden></div>
+
+<!-- fuori: la previsione VERA, da Open-Meteo. Non e' misurata qui. -->
+<div class="card fuori" id="fuori" hidden></div>
+
+<h2>In casa</h2>
+<div class="nodi" id="nodi"><div class="card dim">lettura dei sensori&hellip;</div></div>
+
+<h2 id="tPrev" hidden>Previsione</h2>
+<div class="card" id="prev" hidden>
+ <div class="ore" id="ore"></div>
+ <div class="giorni" id="giorni"></div>
+</div>
+
+<h2>Storico</h2>
+<div class="card">
+ <div class="barra">
+  <div class="seg" id="segV">
+   <button data-v="0" class="on">Temperatura</button>
+   <button data-v="1">Umidit&agrave;</button>
+   <button data-v="2">Pressione</button>
+  </div>
+  <div class="seg" id="segP">
+   <button data-p="1" class="on">24 h</button>
+   <button data-p="7">7 giorni</button>
+   <button data-p="30">30 giorni</button>
+   <button data-p="365">1 anno</button>
+  </div>
+ </div>
+ <div id="grafico"></div>
+ <div class="riass" id="riass"></div>
+ <div class="nota" id="nota"></div>
+</div>
+
+<footer>
+ <div id="hub"></div>
+ <nav id="piede">
+  <a href="/">Casa</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a>
+  <a href="/wifi">WiFi</a><a href="/pagine">Pagine</a><a href="/api">API</a><a href="/update">Aggiorna firmware</a>
+ </nav>
+</footer>
+
+</div>
+<script>
+'use strict';
+const $=x=>document.getElementById(x);
+const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// Numeri all'italiana: virgola decimale. null/NaN diventano un trattino, mai
+// uno zero: "non lo so" e "zero" sono due risposte diverse.
+const fmt=(v,d=1)=>(v==null||!isFinite(v))?'–':Number(v).toFixed(d).replace('.',',');
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const COLORI=()=>['--s1','--s2','--s3','--s4'].map(css);
+
+// Ogni fetch guarda r.ok: senza, un errore scritto con cura dal server
+// manda in eccezione la promise e la pagina tace (CLAUDE.md, postJson).
+function leggi(url){
+  return fetch(url,{cache:'no-store'}).then(r=>{
+    if(!r.ok) return r.text().then(t=>{throw new Error(url+': '+r.status+' '+t.slice(0,80));});
+    return r;
+  });
+}
+const leggiJson=u=>leggi(u).then(r=>r.json());
+
+const STATO={nodi:[], stato:null, cielo:null, offsetP:{}};
+
+// ---------------------------------------------------------------------
+// Icone del cielo: le stesse sette silhouette della dashboard e del
+// pannello. SVG inline e non emoji, che cambiano faccia su ogni sistema.
+// ---------------------------------------------------------------------
+const CIELO_SVG = {
+  'sereno':        '<circle cx="12" cy="12" r="4.6"/>' +
+                   '<g stroke="currentColor" stroke-width="1.7" stroke-linecap="round">' +
+                   '<path d="M12 2.4v2.6M12 19v2.6M2.4 12h2.6M19 12h2.6"/>' +
+                   '<path d="M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2L17 7M7 17l-1.8 1.8"/></g>',
+  'poco nuvoloso': '<circle cx="9" cy="8.5" r="3.4"/>' +
+                   '<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">' +
+                   '<path d="M9 1.8v1.9M2.3 8.5h1.9M4.3 3.8l1.3 1.3M13.7 3.8l-1.3 1.3"/></g>' +
+                   '<path d="M8.5 20.5h9a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.5-1 3.6 3.6 0 0 0 .1 8z"/>',
+  'coperto':       '<path d="M7 19.5h10a4 4 0 0 0 .5-8 5.6 5.6 0 0 0-10.8-1.2A3.9 3.9 0 0 0 7 19.5z"/>',
+  'nebbia':        '<path d="M7 14h10a4 4 0 0 0 .5-8 5.6 5.6 0 0 0-10.8-1.2A3.9 3.9 0 0 0 7 14z"/>' +
+                   '<g stroke="currentColor" stroke-width="1.7" stroke-linecap="round">' +
+                   '<path d="M4 17.4h16M6.5 20.6h11"/></g>',
+  'pioggia':       '<path d="M7 14.5h10a4 4 0 0 0 .5-8 5.6 5.6 0 0 0-10.8-1.2A3.9 3.9 0 0 0 7 14.5z"/>' +
+                   '<g stroke="currentColor" stroke-width="1.8" stroke-linecap="round">' +
+                   '<path d="M8.6 17.2l-1 3M12.5 17.2l-1 3M16.4 17.2l-1 3"/></g>',
+  'neve':          '<path d="M7 14.5h10a4 4 0 0 0 .5-8 5.6 5.6 0 0 0-10.8-1.2A3.9 3.9 0 0 0 7 14.5z"/>' +
+                   '<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">' +
+                   '<path d="M8 18.2h1.6M8.8 17.4v1.6M12 18.2h1.6M12.8 17.4v1.6"/>' +
+                   '<path d="M8 21h1.6M8.8 20.2v1.6M12 21h1.6M12.8 20.2v1.6"/></g>',
+  'temporale':     '<path d="M7 13.8h10a4 4 0 0 0 .5-8 5.6 5.6 0 0 0-10.8-1.2A3.9 3.9 0 0 0 7 13.8z"/>' +
+                   '<path d="M13.2 15.4l-4.4 5h3l-1.2 3.4 4.6-5.4h-3z"/>',
+  'ignoto':        '<g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none">' +
+                   '<path d="M4 12h3M10.5 12h3M17 12h3"/></g>'
+};
+const svgCielo=c=>'<svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-label="'+
+  esc(c)+'">'+(CIELO_SVG[c]||CIELO_SVG.ignoto)+'</svg>';
+
+// La batteria: cinque tacche, mai una percentuale (la tensione di una
+// Li-ion non e' una percentuale: vedi CLAUDE.md del progetto). Il livello lo
+// calcola il firmware, con le sue soglie e la sua isteresi.
+function battIcona(liv, mv){
+  if(liv==null) return '';
+  let t='';
+  for(let i=0;i<5;i++) t+='<rect x="'+(2+i*4)+'" y="2" width="3" height="6" '+
+    (i<liv?'':'opacity=".18"')+'/>';
+  return '<span class="batt'+(liv<=1?' scarica':'')+'" title="'+mv+' mV">'+
+    '<svg width="25" height="10" viewBox="0 0 25 10" fill="currentColor">'+
+    '<rect x=".5" y=".5" width="22" height="9" rx="1.5" fill="none" stroke="currentColor"/>'+
+    '<rect x="23" y="3" width="2" height="4"/>'+t+'</svg>'+fmt(mv/1000,2)+' V</span>';
+}
+
+// La freccia del barometro: inclinata secondo il Δ3h, come sul pannello.
+// Un'inclinazione si legge da lontano, una parola va letta.
+function freccia(d3){
+  if(d3==null||!isFinite(d3)) return '';
+  const ang=-Math.max(-70,Math.min(70,d3*25));
+  return '<svg viewBox="0 0 24 24" style="transform:rotate('+ang+'deg)"><path d="M3 12h15M13 6l6 6-6 6" '+
+    'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
+
+function durata(s){
+  if(s<90) return Math.round(s)+' s';
+  if(s<5400) return Math.round(s/60)+' min';
+  if(s<172800) return Math.round(s/3600)+' h';
+  return Math.round(s/86400)+' giorni';
+}
+const oraDi=iso=>iso?iso.slice(11,16):'';
+
+// ---------------------------------------------------------------------
+// I nodi
+// ---------------------------------------------------------------------
+function disegnaNodi(d){
+  STATO.nodi=d.nodi||[];
+  const col=COLORI();
+  if(!STATO.nodi.length){
+    $('nodi').innerHTML='<div class="card dim">Nessun sensore associato. '+
+      'Tieni premuto il tasto BOOT dell’hub per due secondi e accendi il sensore: '+
+      'si associa da solo entro due minuti.</div>';
+    return;
+  }
+  $('nodi').innerHTML=STATO.nodi.map((n,i)=>{
+    // Tre stati e non due: verde risponde, rosso tace, grigio "non lo so
+    // ancora" (dopo un riavvio dell'hub il nodo a batteria puo' metterci
+    // cinque minuti a farsi sentire, e non e' un guasto).
+    let pall='', stato='';
+    if(!n.dati){ stato='<span class="stato">in attesa del primo dato</span>'; }
+    else if(!n.online){ pall='ko'; stato='<span class="stato ko">non risponde da '+durata(n.silenzio_s)+'</span>'; }
+    else { pall='ok'; stato='<span class="stato">alle '+esc(oraDi(n.ultimo))+'</span>'; }
+    const v=n.valori||[];
+    if(n.press_sea!=null && v[2]!=null) STATO.offsetP[n.nome]=n.press_sea-v[2];
+    const mm=(n.temp_min_24h!=null)
+      ? 'max '+fmt(n.temp_max_24h)+'°<br>min '+fmt(n.temp_min_24h)+'°'
+      : '';
+    return '<div class="card nodo" style="border-top:3px solid '+col[i%col.length]+'">'+
+      '<div class="nome"><span class="pallino '+pall+'"></span>'+esc(n.nome)+stato+'</div>'+
+      (n.dati
+        ? '<div class="grande"><div class="temp num">'+fmt(v[0])+'<small>°C</small></div>'+
+            '<div class="mm num">'+mm+'</div></div>'+
+          '<div class="righe">'+
+            '<div class="val"><div class="e">Umidità</div><div class="v num">'+fmt(v[1],0)+' <small>%</small></div></div>'+
+            '<div class="val"><div class="e">Pressione</div><div class="v num">'+fmt(n.press_sea!=null?n.press_sea:v[2],0)+' <small>hPa</small></div></div>'+
+            '<div class="val"><div class="e">Punto di rugiada</div><div class="v num">'+fmt(n.rugiada)+' <small>°C</small></div></div>'+
+            '<div class="val"><div class="e">Acqua nell’aria</div><div class="v num">'+fmt(n.acqua_gm3)+' <small>g/m³</small></div></div>'+
+          '</div>'+
+          (n.previsione
+            ? '<div class="trend">'+freccia(n.delta_3h)+'<span><b>'+esc(n.previsione)+'</b>'+
+              (n.delta_3h!=null?' <span class="dim nw">('+(n.delta_3h>0?'+':'')+fmt(n.delta_3h)+' hPa in 3 h)</span>':'')+
+              '</span></div>' : '')+
+          (n.batteria_livello!=null?'<div style="margin-top:8px">'+battIcona(n.batteria_livello,n.batteria_mv)+'</div>':'')
+        : '<div class="dim" style="margin-top:12px">Nessuna misura da quando l’hub si è acceso.</div>')+
+      '</div>';
+  }).join('');
+}
+
+// ---------------------------------------------------------------------
+// Fuori e previsione (Open-Meteo)
+// ---------------------------------------------------------------------
+function disegnaCielo(c){
+  STATO.cielo=c;
+  if(!c || !c.valido){
+    $('fuori').hidden=true; $('prev').hidden=true; $('tPrev').hidden=true;
+    return;
+  }
+  const cambia=c.breve && c.breve!==c.adesso;
+  $('fuori').hidden=false;
+  $('fuori').innerHTML=svgCielo(c.adesso)+
+    '<div><div class="t num">'+fmt(c.temp_c)+'°</div><div class="det">fuori, percepiti '+fmt(c.percepita_c)+'°</div></div>'+
+    '<div><div class="cosa">'+esc(c.adesso)+'</div><div class="det">vento '+fmt(c.vento_kmh,0)+' km/h'+
+      (c.raffiche_kmh?' · raffiche '+fmt(c.raffiche_kmh,0):'')+' · umidità '+fmt(c.umidita_pct,0)+'%</div></div>'+
+    (cambia?'<div class="fra">fra '+c.ore_brevi+' ore<br>'+svgCielo(c.breve)+' <b>'+esc(c.breve)+'</b></div>':'');
+
+  const ore=c.ore||[];
+  if(ore.length){
+    const h0=new Date().getHours();
+    $('ore').innerHTML=ore.map((o,i)=>'<div class="ora"><div class="dim">'+
+      String((h0+i+1)%24).padStart(2,'0')+':00</div>'+svgCielo(o.classe)+
+      '<b class="num">'+fmt(o.temp_c,0)+'°</b><div class="p">'+(o.pioggia_pct>=20?o.pioggia_pct+'%':'')+'</div></div>').join('');
+  }
+  const NOMI=['Oggi','Domani','Dopodomani'];
+  $('giorni').innerHTML=(c.giorni||[]).map((g,i)=>'<div class="giorno"><div><b>'+NOMI[i]+'</b></div>'+
+    svgCielo(g.classe)+'<div class="num"><b>'+fmt(g.t_max,0)+'°</b> <span class="dim">'+fmt(g.t_min,0)+'°</span></div>'+
+    '<div class="dim">'+esc(g.classe)+(g.pioggia_pct>=20?' · pioggia '+g.pioggia_pct+'%':'')+'</div></div>').join('');
+  $('prev').hidden=false; $('tPrev').hidden=false;
+}
+
+function disegnaStato(s){
+  STATO.stato=s;
+  // L'hub con pannello ha due pagine in piu': si linkano solo dove esistono.
+  if(s.pannello && !$('piede').dataset.pannello){
+    $('piede').dataset.pannello='1';
+    $('piede').insertAdjacentHTML('beforeend','<a href="/pannello">Pannello</a><a href="/immagini">Componi immagine</a>');
+  }
+  const avvisi=[];
+  if(!s.sd) avvisi.push('<b>La scheda di memoria non funziona</b>: i dati si vedono ma non vengono salvati'+(s.sd_errore?' ('+esc(s.sd_errore)+')':'')+'.');
+  if(s.ora_fonte && s.ora_fonte!=='NTP') avvisi.push('L’orologio dell’hub non è ancora sincronizzato: le misure di questi minuti non vengono salvate.');
+  $('avviso').innerHTML=avvisi.join('<br>');
+  $('avviso').hidden=!avvisi.length;
+  $('hub').textContent='Hub '+(s.fw||'')+' · '+(s.sd?fmt(s.sd_liberi_mb/1024,1)+' GB liberi sulla scheda':'scheda assente')+
+    ' · acceso da '+durata(s.uptime||0);
+}
+
+function aggiornaAdesso(){
+  return Promise.allSettled([
+    leggiJson('/api/nodi').then(disegnaNodi),
+    leggiJson('/api/stato').then(disegnaStato),
+  ]).then(r=>{
+    const ko=r.filter(x=>x.status==='rejected');
+    const ora=new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+    $('agg').innerHTML=ko.length
+      ? '<span style="color:var(--ko)">hub non raggiungibile</span><br>ultimo tentativo '+ora
+      : 'aggiornato alle '+ora;
+    if(ko.length) console.warn(ko.map(x=>x.reason));
+  });
+}
+const aggiornaCielo=()=>leggiJson('/api/cielo').then(disegnaCielo).catch(e=>{console.warn(e);disegnaCielo(null);});
+
+// ---------------------------------------------------------------------
+// Storico
+// ---------------------------------------------------------------------
+// Due fonti, scelte dal periodo:
+//  - fino a 7 giorni /api/nodi/serie: decimata a bordo in cesti
+//    media/min/max (tetto 14 giorni, perche' ogni giorno e' una lettura di
+//    CSV dentro un handler sincrono);
+//  - oltre, /api/nodi/riepilogo: una riga per giorno chiuso, gia' pronta.
+// La pressione nei CSV e' quella ALLA STAZIONE: si riporta al livello del
+// mare con lo scarto che /api/nodi applica adesso (dipende solo dalla quota,
+// quindi vale anche per i giorni passati, a meno di un decimo).
+const SEL={v:0, p:1};
+const GRANDEZZE=[{n:'Temperatura',u:'°C',d:1,c:'t'},{n:'Umidità',u:'%',d:0,c:'h'},{n:'Pressione',u:'hPa',d:1,c:'p'}];
+let EC=null, ECpromessa=null, grafico=null;
+
+function caricaECharts(){
+  if(ECpromessa) return ECpromessa;
+  ECpromessa=new Promise(res=>{
+    const s=document.createElement('script');
+    let fatto=false;
+    const fine=ok=>{ if(fatto)return; fatto=true; res(ok?window.echarts:null); };
+    s.src='https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js';
+    s.async=true; s.onload=()=>fine(true); s.onerror=()=>fine(false);
+    document.head.appendChild(s);
+    // Il caso cattivo non e' "niente rete" (errore immediato) ma "rete che c'e'
+    // e non risponde": senza timeout la pagina fisserebbe il vuoto.
+    setTimeout(()=>fine(!!window.echarts),7000);
+  }).then(e=>(EC=e));
+  return ECpromessa;
+}
+
+const dataIso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+
+// Una serie e' {nome, colore, punti:[[ms, media, min, max]]}, con null dove
+// manca il dato. Le due fonti producono la stessa forma, cosi' il disegno non
+// sa da dove arrivano.
+function serieDaSerie(nodo, v, giorni){
+  const oggi=new Date(); const da=new Date(oggi); da.setDate(oggi.getDate()-(giorni===1?1:giorni-1));
+  const nGiorni=Math.round((oggi-da)/864e5)+1;
+  // 24 h: cesti da 30 minuti su due giorni di CSV (ieri e oggi), poi si
+  // ritaglia. 7 giorni: cesti da un'ora.
+  const punti=giorni===1?nGiorni*48:nGiorni*24;
+  const u='/api/nodi/serie?nodo='+encodeURIComponent(nodo)+'&da='+dataIso(da)+'&a='+dataIso(oggi)+'&punti='+punti+'&v='+v;
+  return leggiJson(u).then(d=>{
+    const off=(v===2?(STATO.offsetP[nodo]||0):0);
+    const lim=Date.now()-giorni*864e5, ora=Date.now();
+    const out=[];
+    (d.s||[]).forEach((c,i)=>{
+      const t=(d.t0+i*d.passo+d.passo/2)*1000;
+      if(t<lim||t>ora) return;
+      out.push(c?[t,c[0]+off,c[1]+off,c[2]+off]:[t,null,null,null]);
+    });
+    return out;
+  });
+}
+
+function serieDaRiepilogo(nodo, v, giorni){
+  return leggi('/api/nodi/riepilogo?nodo='+encodeURIComponent(nodo)).then(r=>r.text()).then(txt=>{
+    const righe=txt.trim().split('\n'); const h=righe.shift().split(',');
+    const c=GRANDEZZE[v].c, iMin=h.indexOf(c+'_min'), iMax=h.indexOf(c+'_max'), iMed=h.indexOf(c+'_med');
+    const off=(v===2?(STATO.offsetP[nodo]||0):0);
+    const lim=Date.now()-giorni*864e5;
+    const num=s=>(s===''||s==null)?null:parseFloat(s);
+    const out=[]; let prec=null;
+    righe.forEach(l=>{
+      const f=l.split(','); const t=new Date(f[0]+'T12:00:00').getTime();
+      if(!(t>=lim)) return;
+      // Un giorno che manca nel file e' un buco, non una retta: si mette
+      // un null in mezzo, e la linea si interrompe.
+      if(prec!=null && t-prec>1.5*864e5) out.push([prec+864e5,null,null,null]);
+      prec=t;
+      const med=num(f[iMed]), mi=num(f[iMin]), ma=num(f[iMax]);
+      out.push([t, med==null?null:med+off, mi==null?null:mi+off, ma==null?null:ma+off]);
+    });
+    return out;
+  });
+}
+
+let caricamento=0;
+function caricaStorico(){
+  const mio=++caricamento;
+  // Anche i nodi senza dati da questo avvio: lo storico sulla card ce l'hanno.
+  const nodi=STATO.nodi;
+  const col=COLORI();
+  $('nota').textContent='lettura dello storico…';
+  // Una richiesta per nodo, una dopo l'altra: il server e' sincrono, e due
+  // letture di CSV in parallelo non vanno piu' veloci, tengono solo occupato
+  // l'hub due volte di fila mentre i nodi trasmettono.
+  const fonte=SEL.p<=7?serieDaSerie:serieDaRiepilogo;
+  let catena=Promise.resolve(); const serie=[];
+  nodi.forEach((n,i)=>{
+    catena=catena.then(()=>fonte(n.nome,SEL.v,SEL.p))
+      .then(p=>serie.push({nome:n.nome,colore:col[i%col.length],punti:p}))
+      .catch(e=>{console.warn(e);serie.push({nome:n.nome,colore:col[i%col.length],punti:[],errore:true});});
+  });
+  return Promise.all([catena,caricaECharts()]).then(()=>{
+    if(mio!==caricamento) return;   // nel frattempo si e' cliccato altro
+    disegnaGrafico(serie);
+  });
+}
+
+function riassunto(serie,banda){
+  const g=GRANDEZZE[SEL.v];
+  $('riass').innerHTML=serie.map(s=>{
+    let mi=null,ma=null,tMi=0,tMa=0;
+    s.punti.forEach(p=>{
+      // Gli estremi si prendono da cio' che si vede: dalla fascia se c'e',
+      // altrimenti dalla linea delle medie.
+      const lo=(banda&&p[2]!=null)?p[2]:p[1], hi=(banda&&p[3]!=null)?p[3]:p[1];
+      if(lo!=null&&(mi==null||lo<mi)){mi=lo;tMi=p[0];}
+      if(hi!=null&&(ma==null||hi>ma)){ma=hi;tMa=p[0];}
+    });
+    const quando=t=>SEL.p<=1?new Date(t).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})
+                            :new Date(t).toLocaleDateString('it-IT',{day:'numeric',month:'short'});
+    return '<span><span class="c" style="background:'+s.colore+'"></span><b>'+esc(s.nome)+'</b> '+
+      (mi==null?'<span class="dim">nessun dato'+(s.errore?' (errore di lettura)':'')+'</span>'
+        :'<span class="num">min '+fmt(mi,g.d)+' '+g.u+' <span class="dim">('+quando(tMi)+')</span> · max '+
+          fmt(ma,g.d)+' '+g.u+' <span class="dim">('+quando(tMa)+')</span></span>')+'</span>';
+  }).join('');
+}
+
+function disegnaGrafico(serie){
+  const g=GRANDEZZE[SEL.v];
+  const banda=SEL.p>1;   // con un giorno solo la banda min/max e' rumore
+  riassunto(serie,banda);
+  const nota=[];
+  nota.push(SEL.p<=1?'Media di ogni mezz’ora.':SEL.p<=7?'Media di ogni ora, con la fascia fra minimo e massimo.'
+                    :'Media di ogni giorno, con la fascia fra minimo e massimo.');
+  if(SEL.v===2) nota.push('Pressione riportata al livello del mare.');
+  if(!EC) nota.push('Grafico semplificato: la libreria dei grafici non è arrivata (serve internet sul telefono).');
+  $('nota').textContent=nota.join(' ');
+
+  if(EC){
+    if(!grafico){ grafico=EC.init($('grafico'),null,{renderer:'canvas'}); addEventListener('resize',()=>grafico.resize()); }
+    const tx=css('--dim'), gr=css('--bordo');
+    const ser=[];
+    serie.forEach((s,i)=>{
+      if(banda){
+        // La fascia min-max: due serie impilate, la prima invisibile.
+        ser.push({type:'line',name:s.nome+' min',data:s.punti.map(p=>[p[0],p[2]]),stack:'b'+i,
+          lineStyle:{opacity:0},symbol:'none',silent:true,connectNulls:false,tooltip:{show:false}});
+        ser.push({type:'line',name:s.nome+' fascia',data:s.punti.map(p=>[p[0],(p[3]!=null&&p[2]!=null)?p[3]-p[2]:null]),
+          stack:'b'+i,lineStyle:{opacity:0},symbol:'none',silent:true,connectNulls:false,
+          areaStyle:{color:s.colore,opacity:.16},tooltip:{show:false}});
+      }
+      ser.push({type:'line',name:s.nome,data:s.punti.map(p=>[p[0],p[1]]),showSymbol:false,
+        connectNulls:false,   // ECharts unirebbe i punti attraverso un buco: e' una bugia
+        lineStyle:{width:2.2,color:s.colore},itemStyle:{color:s.colore}});
+    });
+    grafico.setOption({
+      animation:false,
+      grid:{left:44,right:14,top:16,bottom:28},
+      tooltip:{trigger:'axis',valueFormatter:v=>v==null?'–':fmt(v,g.d)+' '+g.u},
+      xAxis:{type:'time',axisLabel:{color:tx,hideOverlap:true,formatter:etichettaTempo},axisLine:{lineStyle:{color:gr}},splitLine:{show:false}},
+      yAxis:{type:'value',scale:true,axisLabel:{color:tx,formatter:v=>fmt(v,SEL.v===2?0:(g.d))},splitLine:{lineStyle:{color:gr}}},
+      series:ser
+    },true);
+    return;
+  }
+  $('grafico').innerHTML=svgGrafico(serie,banda,g);
+}
+
+// Le etichette del tempo in italiano: l'ora, e il giorno quando e' mezzanotte
+// o quando il periodo e' lungo (ECharts da solo scriverebbe "12" o "Dec").
+function etichettaTempo(v){
+  const d=new Date(v);
+  const mezzanotte=d.getHours()===0&&d.getMinutes()===0;
+  if(SEL.p>1||mezzanotte) return d.toLocaleDateString('it-IT',{day:'numeric',month:'short'});
+  return d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+}
+
+// La riserva in SVG: stessa forma dei dati, niente librerie.
+function svgGrafico(serie,banda,g){
+  const W=$('grafico').clientWidth||600, H=320, L=44, R=10, T=12, B=26;
+  let t0=Infinity,t1=-Infinity,v0=Infinity,v1=-Infinity;
+  serie.forEach(s=>s.punti.forEach(p=>{
+    t0=Math.min(t0,p[0]); t1=Math.max(t1,p[0]);
+    [p[1],banda?p[2]:null,banda?p[3]:null].forEach(v=>{if(v!=null){v0=Math.min(v0,v);v1=Math.max(v1,v);}});
+  }));
+  if(!isFinite(v0)) return '<div class="dim" style="padding:2rem 0;text-align:center">Nessun dato in questo periodo.</div>';
+  if(v1-v0<1){const m=(v0+v1)/2; v0=m-.5; v1=m+.5;}
+  // Passo "tondo" (1, 2 o 5 per una potenza di dieci) e limiti allineati al
+  // passo: un asse che dice 20,3 / 19,2 / 18,1 si legge peggio di 21 / 20 / 19.
+  const grezzo=(v1-v0)/4, pot=Math.pow(10,Math.floor(Math.log10(grezzo)));
+  const passo=[1,2,5,10].map(m=>m*pot).find(x=>x>=grezzo);
+  v0=Math.floor(v0/passo)*passo; v1=Math.ceil(v1/passo)*passo;
+  const dec=passo>=1?0:(passo>=.1?1:2);
+  const X=t=>L+(t-t0)/(t1-t0||1)*(W-L-R), Y=v=>T+(v1-v)/(v1-v0)*(H-T-B);
+  let o='<svg class="g" width="100%" height="'+H+'" viewBox="0 0 '+W+' '+H+'">';
+  for(let v=v0;v<=v1+passo/2;v+=passo){
+    const y=Y(v);
+    o+='<line class="asse" x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'"/>'+
+       '<text x="'+(L-6)+'" y="'+(y+4)+'" text-anchor="end">'+fmt(v,dec)+'</text>';
+  }
+  for(let k=0;k<=4;k++){
+    const t=t0+(t1-t0)*k/4, d=new Date(t);
+    const et=SEL.p<=1?d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})
+                     :d.toLocaleDateString('it-IT',{day:'numeric',month:'short'});
+    o+='<text x="'+X(t)+'" y="'+(H-8)+'" text-anchor="'+(k==0?'start':k==4?'end':'middle')+'">'+et+'</text>';
+  }
+  serie.forEach(s=>{
+    // Tratti separati ai buchi: un null chiude il pezzo corrente.
+    const pezzi=[]; let cur=[];
+    s.punti.forEach(p=>{ if(p[1]==null){ if(cur.length)pezzi.push(cur); cur=[]; } else cur.push(p); });
+    if(cur.length) pezzi.push(cur);
+    pezzi.forEach(pz=>{
+      if(banda && pz[0][2]!=null){
+        const su=pz.map(p=>X(p[0])+','+Y(p[3])).join(' '), giu=pz.slice().reverse().map(p=>X(p[0])+','+Y(p[2])).join(' ');
+        o+='<polygon points="'+su+' '+giu+'" fill="'+s.colore+'" opacity=".16"/>';
+      }
+      o+='<polyline points="'+pz.map(p=>X(p[0])+','+Y(p[1])).join(' ')+'" fill="none" stroke="'+s.colore+
+         '" stroke-width="2.2" stroke-linejoin="round"/>';
+    });
+  });
+  return o+'</svg>';
+}
+
+function segmento(id,chiave,num){
+  $(id).addEventListener('click',e=>{
+    const b=e.target.closest('button'); if(!b) return;
+    [...$(id).children].forEach(x=>x.classList.toggle('on',x===b));
+    SEL[chiave]=parseInt(b.dataset[num],10);
+    history.replaceState(null,'','#v='+SEL.v+'&p='+SEL.p);
+    caricaStorico();
+  });
+}
+segmento('segV','v','v');
+segmento('segP','p','p');
+// La selezione sta nell'indirizzo (#v=2&p=30): un segnalibro riapre il
+// grafico come lo si era lasciato.
+(()=>{
+  const h=new URLSearchParams(location.hash.slice(1));
+  [['segV','v'],['segP','p']].forEach(([id,k])=>{
+    const b=$(id).querySelector('[data-'+k+'="'+h.get(k)+'"]');
+    if(b){ SEL[k]=parseInt(h.get(k),10); [...$(id).children].forEach(x=>x.classList.toggle('on',x===b)); }
+  });
+})();
+
+// Prima i valori di adesso (servono anche gli scarti della pressione), poi
+// lo storico. Poi: i nodi ogni minuto (trasmettono ogni cinque), il cielo
+// ogni dieci (l'hub lo rinfresca ogni mezz'ora), lo storico ogni dieci.
+aggiornaAdesso().then(caricaStorico);
+aggiornaCielo();
+setInterval(aggiornaAdesso,60000);
+setInterval(aggiornaCielo,600000);
+setInterval(()=>{ if(!document.hidden) caricaStorico(); },600000);
+</script>
+</body>
+</html>

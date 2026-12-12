@@ -29,6 +29,7 @@
 #include "dither_page.h"
 #include "analisi_page.h"   // GENERATO da www/gen_page.py, servito su /analisi
 #include "batteria_page.h"  // GENERATO da www/gen_page.py, servito su /batteria
+#include "variante.h"       // HUB_SENZA_PANNELLO: quali rotte esistono
 
 #include <WiFi.h>
 #include <WebServer.h>
@@ -1311,6 +1312,11 @@ static void handleApiStato() {
   j += "\"pairing\":";    j += (remote_pairing_active() ? "true" : "false"); j += ',';
   j += "\"pairing_resta_s\":" + String(remote_pairing_remaining_s()) + ",";
 
+  // Quale variante gira: la dashboard lo legge per non offrire link a pagine
+  // che in questa scheda non esistono. I campi epd_* restano (a zero) cosi'
+  // chi li legge non deve sapere in anticipo quale hub ha davanti.
+  j += "\"pannello\":";   j += (HUB_SENZA_PANNELLO ? "false" : "true"); j += ',';
+  j += "\"portale\":";    j += (net_portale_attivo() ? "true" : "false"); j += ',';
   j += "\"epd_refresh\":"      + String(app_epd_refresh())    + ",";
   j += "\"epd_ultimo_ms\":"    + String(app_epd_ultimo_ms())  + ",";
   j += "\"epd_orologio_ms\":"  + String(app_epd_orologio_ms()) + ",";
@@ -2914,6 +2920,15 @@ static void handleDashboardRipristina() {
 }
 
 static void handleRoot() {
+  // Dal portale (rete MeteoHub-XXXX) la home e' la pagina del WiFi: e' l'URL
+  // che il DHCP annuncia ai telefoni (opzione 114), e chi si collega li' sta
+  // configurando la rete, non guardando il meteo -- e un login che ancora
+  // non ha lo fermerebbe sulla porta.
+  if (net_richiesta_dal_portale()) {
+    net_server().sendHeader("Location", "/wifi", true);
+    net_server().send(302, "text/plain", "");
+    return;
+  }
   // La versione sulla card se c'è, altrimenti quella del firmware: da v18
   // vale per tutte le pagine sostituibili, non più solo per questa.
   servePagina("dashboard", HUB_PAGE);
@@ -3002,8 +3017,38 @@ static const Rotta ROTTE[] = {
   { HTTP_POST, "/api/pagine/carica",    nullptr,                     "carica una pagina sulla card (multipart, campo 'pagina')", "nome=dashboard|pannello|immagini|api" },
   { HTTP_POST, "/api/pagine/ripristina",nullptr,                     "toglie la pagina dalla card: torna quella del firmware", "nome=..." },
   { HTTP_GET,  "/update",               nullptr,                     "aggiornamento del firmware (in net_ota.cpp, sempre nel firmware)", "" },
+  { HTTP_GET,  "/wifi",                 nullptr,                     "rete WiFi dell'hub: stato, reti vicine, credenziali nuove (in net_ota.cpp, sempre nel firmware; dal portale senza login)", "" },
+  { HTTP_GET,  "/api/wifi/stato",       nullptr,                     "connessione, rete, IP, nome host, portale aperto, esito dell'ultima prova di credenziali", "" },
+  { HTTP_GET,  "/api/wifi/reti",        nullptr,                     "reti WiFi vicine (scansione asincrona: risponde in_corso finche' non ha finito)", "nuova=1 per rifarla" },
+  { HTTP_POST, "/api/wifi/portale",     nullptr,                     "apre (10 minuti) o chiude la rete di configurazione MeteoHub-XXXX; chiuderla e' rifiutato se il WiFi di casa non va", "on=0|1" },
+  { HTTP_POST, "/api/wifi",             nullptr,                     "salva credenziali nuove e le PROVA: se entro 40 s non si collega torna alle precedenti", "ssid, pass, host, wuser, wpass (form)" },
 };
 static const int ROTTE_N = sizeof(ROTTE) / sizeof(ROTTE[0]);
+
+// Le rotte che esistono solo perche' c'e' un pannello: pagine, immagini,
+// messaggio (che e' il bigliettino SUL vetro) e registro dei refresh. Nella
+// variante senza pannello non si registrano e non compaiono in /api/elenco:
+// e' la stessa regola che tiene vera la documentazione -- una rotta e'
+// elencata perche' esiste, e una che risponde "non c'e' il pannello" sarebbe
+// una rotta che esiste per dire che non dovrebbe esistere.
+//
+// Per PREFISSO e non con una colonna in piu' nella tabella: le rotte del
+// pannello hanno tutte uno di questi nomi, e una colonna sarebbe un campo da
+// ricordarsi su ogni riga nuova.
+static bool rottaDelPannello(const char* path) {
+#if HUB_SENZA_PANNELLO
+  static const char* const PREF[] = {
+    "/pannello", "/immagini", "/api/pannello", "/api/immagini",
+    "/api/messaggio", "/api/epd",
+  };
+  for (const char* p : PREF) {
+    if (strncmp(path, p, strlen(p)) == 0) return true;
+  }
+#else
+  (void)path;
+#endif
+  return false;
+}
 
 // GET /api/elenco — l'interfaccia raccontata da se stessa.
 static void handleApiElenco() {
@@ -3012,8 +3057,11 @@ static void handleApiElenco() {
   String j = "{\"fw\":";
   appendJsonString(j, app_fw_version());
   j += ",\"rotte\":[";
+  bool prima = true;
   for (int i = 0; i < ROTTE_N; i++) {
-    if (i) j += ',';
+    if (rottaDelPannello(ROTTE[i].path)) continue;
+    if (!prima) j += ',';
+    prima = false;
     j += "{\"metodo\":\"";
     j += (ROTTE[i].metodo == HTTP_GET) ? "GET" : "POST";
     j += "\",\"path\":";  appendJsonString(j, ROTTE[i].path);
@@ -3109,6 +3157,9 @@ static const int PAGINE_SOST_N = sizeof(PAGINE_SOST) / sizeof(PAGINE_SOST[0]);
 
 static const PaginaSost* paginaSost(const String& nome) {
   for (int i = 0; i < PAGINE_SOST_N; i++) {
+    // Senza pannello /pannello e /immagini non esistono: caricarle sulla card
+    // vorrebbe dire scrivere file che nessuno serve.
+    if (rottaDelPannello(PAGINE_SOST[i].path)) continue;
     if (nome == PAGINE_SOST[i].nome) return &PAGINE_SOST[i];
   }
   return nullptr;
@@ -3153,8 +3204,11 @@ static void handleApiPagineElenco() {
   j += ",\"sd\":";
   j += sd_mounted() ? "true" : "false";
   j += ",\"pagine\":[";
+  bool prima = true;
   for (int i = 0; i < PAGINE_SOST_N; i++) {
-    if (i) j += ',';
+    if (rottaDelPannello(PAGINE_SOST[i].path)) continue;
+    if (!prima) j += ',';
+    prima = false;
     const bool suCard = sd_www_exists(PAGINE_SOST[i].nome);
     char fw[12] = "";
     time_t quando = 0;
@@ -3371,13 +3425,15 @@ void web_ui_begin() {
   // Tutte le rotte con un handler semplice si registrano dalla tabella: e'
   // l'unico posto dove esistono, e da li' esce anche /api/elenco.
   for (int i = 0; i < ROTTE_N; i++) {
+    if (rottaDelPannello(ROTTE[i].path)) continue;
     if (ROTTE[i].handler) srv.on(ROTTE[i].path, ROTTE[i].metodo, ROTTE[i].handler);
   }
   srv.on("/api/elenco", HTTP_GET, handleApiElenco);
 
   // Le rotte con upload multipart vogliono due callback e non entrano nella
   // forma della tabella: sono documentate li' con handler nullptr.
-  srv.on("/api/immagini",     HTTP_POST, handleApiImmaginiDone,  handleApiImmaginiChunk);
+  if (!rottaDelPannello("/api/immagini"))
+    srv.on("/api/immagini",   HTTP_POST, handleApiImmaginiDone,  handleApiImmaginiChunk);
   srv.on("/api/pagine/carica",HTTP_POST, handlePagineCaricaDone, handlePagineCaricaChunk);
 
   // Pagine sostituibili: gestione, upload e ripristino stanno SEMPRE nel

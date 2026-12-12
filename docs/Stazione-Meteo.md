@@ -3096,6 +3096,49 @@ casi che con il rinomina *partito dall'hub* diventano gestibili):
 - **le pagine del pannello legate al nome** (voce 35) si aggiornano nello
   stesso istante, o il pannello scrive «NODO NON IN ELENCO».
 
+**Aggiunta del 2026-12-12: le credenziali del WiFi** (decisa con l'utente). Nasce
+dal secondo impianto da regalare (hub senza pannello, `variante.h`): l'hub sta
+in una casa lontana, il WiFi lo si configura sull'hub dal portale, e i nodi
+devono poterlo ricevere da lui, perché senza credenziali un nodo **non si può
+più aggiornare da remoto**. I dati arrivano lo stesso (ESP-NOW vuole solo il
+canale), l'OTA no.
+
+- **Non entrano in un COMMAND.** La struct è di 37 byte e in un COMMAND i campi
+  liberi sono `name` (16) e `value[]` (12): SSID fino a 32 byte e password fino
+  a 63 non ci stanno, e spezzarle in cinque COMMAND vorrebbe dire riassemblare
+  frammenti su un nodo che può addormentarsi a metà. **Serve un messaggio suo**
+  (`LINK_MSG_WIFI`, struct propria sotto i 250 byte di ESP-NOW): il parser della
+  libreria accetta quella lunghezza **solo per quel tipo**, e un firmware vecchio
+  la scarta per lunghezza — che è esattamente il comportamento giusto, perché
+  non saprebbe cosa farne. Il controllo `len != sizeof(link_message_t)` resta
+  com'è per tutti gli altri tipi.
+- **Non viaggiano in chiaro.** Oggi ESP-NOW non è cifrato, e una password del
+  WiFi trasmessa così la legge chiunque ascolti sul canale. Cifrare i peer
+  (PMK/LMK del driver) cambierebbe **tutto** il traffico di quel peer e
+  sposterebbe il problema sulla distribuzione della chiave, che al pairing
+  passerebbe in chiaro. Più semplice e sufficiente: **solo quel messaggio**
+  cifrato a livello applicazione (AES-GCM di mbedtls, già nel core) con una
+  **chiave condivisa in `secrets.h`** di hub e nodi — si compilano tutti qui —
+  e un nonce casuale per messaggio. Il tag GCM fa anche da controllo
+  d'integrità: credenziali storpiate non vanno mai in NVS.
+- **Stato, non azione**, ma con una **revisione sua**: si mandano solo quando
+  la revisione delle credenziali sul nodo è indietro (la richiesta la porta),
+  non a ogni risposta.
+- **Il nodo le prova prima di adottarle?** No, e va detto: il nodo a batteria
+  non accende mai il WiFi nel ciclo normale, quindi provarle costerebbe una
+  connessione (~secondi a 70 mA) a ogni cambio. Le salva in NVS e le usa alla
+  prossima veglia con WiFi. **Le vecchie non si buttano**: se con le nuove la
+  connessione fallisce, la veglia riprova con le precedenti — un errore di
+  battitura nel portale non deve chiudere fuori il nodo per sempre.
+- **E' il pezzo che rende l'OTA remoto completo**, insieme a *sveglio / in deep
+  sleep* già in elenco: dall'hub si sveglia il nodo, il nodo accende il WiFi
+  con le credenziali ricevute, si aggiorna, e si rimette a dormire.
+- **Fuori da questo progetto, ma necessario**: da casa dell'utente la LAN del
+  padre **non si raggiunge**. La web UI dell'hub resta in LAN (HTTP con basic
+  auth: mai aprirla con un port forward). Serve una VPN verso quella rete —
+  un dispositivo sempre acceso con Tailscale come subnet router, o la VPN del
+  router se ce l'ha.
+
 **Le regole del progetto di agosto che restano**, più due nuove:
 
 1. **Il nodo non si fida del numero che riceve**: clamp sempre, lato nodo.

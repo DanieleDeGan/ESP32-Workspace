@@ -14,7 +14,8 @@
 // sd_begin(), che per questo NON chiama SPI.begin().
 // Nota: lo schematico Seeed indica il CS su GPIO3, ed e' un errore noto; il
 // pin buono e' il 21, che e' anche il LED utente (lampeggia ad ogni accesso).
-#define SD_CS_PIN   21
+#include "variante.h"   // HUB_PIN_SD_CS: 21 sulla Sense, 43 col modulo esterno
+#define SD_CS_PIN   HUB_PIN_SD_CS
 #define SD_SCK_PIN  7
 #define SD_MISO_PIN 8
 #define SD_MOSI_PIN 9

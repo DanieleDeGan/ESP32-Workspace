@@ -99,7 +99,7 @@
 #include "messages.h"     // il messaggio attivo (NVS) e il suo archivio (SD)
 #include "cielo.h"        // la previsione VERA (Open-Meteo): il barometro di
                           // casa non sa che tempo fara', e questa lo sa
-#include "secrets.h"       // OTA_HOSTNAME, per dirlo sul pannello
+#include "variante.h"      // HUB_SENZA_PANNELLO, HUB_PIN_SD_CS: quale hub si compila
 
 // v44 (2026-09-03) — le cinque correzioni del "Blocco A" di
 // docs/Proposte-2026-09-02.md. Nessuna feature nuova: tolgono difetti che
@@ -199,7 +199,7 @@
 // quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
 // cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
 // il registro delle cadute in net_ota.cpp.
-static const char FW_VERSION[] = "v83";
+static const char FW_VERSION[] = "v87";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -695,7 +695,7 @@ static const char TZ_POSIX[] = "CET-1CEST,M3.5.0,M10.5.0/3";
 // lasciato flottante, la card puo' rispondere sul bus condiviso e sporcare i
 // byte destinati al pannello. E' il prezzo di avere due periferiche sullo
 // stesso SPI, ed e' una riga.
-static const int8_t PIN_SD_CS = 21;
+static const int8_t PIN_SD_CS = HUB_PIN_SD_CS;   // 21 sulla Sense: vedi variante.h
 
 // ---------------------------------------------------------------------------
 // Quale pannello
@@ -855,9 +855,27 @@ static void contaRefresh(const char* motivo, bool completo, uint32_t ms)
   sd_log_refresh(motivo, completo, ms);
 }
 
+// Il pannello a riposo dopo ogni refresh. Una funzione sola perche' la
+// variante senza pannello deve poterla rendere innocua in un punto: chiamare
+// hibernate() su un controller mai inizializzato vorrebbe dire aspettare un
+// BUSY che non c'e'.
+static void pannelloDorme()
+{
+#if !HUB_SENZA_PANNELLO
+  pannello.hibernate();
+#endif
+}
+
 static void telaSulPannello(bool full, int16_t x = 0, int16_t y = 0,
                             int16_t w = IMG_W, int16_t h = IMG_H)
 {
+#if HUB_SENZA_PANNELLO
+  // Il loop() non arriva mai qui nella variante senza pannello (esce prima di
+  // ogni ramo di disegno). Se un domani qualcuno aggiungesse un disegno fuori
+  // da quei rami, la tela si riempie e il vetro -- che non c'e' -- non si tocca.
+  (void)full; (void)x; (void)y; (void)w; (void)h;
+  return;
+#endif
   if (full) pannello.setFullWindow();
   else      pannello.setPartialWindow(x, y, w, h);
 
@@ -2952,6 +2970,11 @@ static void diarioCanale()
   s_ultimoMs = millis();
 
   if (!net_isConnected()) return;
+  // Durante una ricerca delle reti (pagina /wifi, v84) la radio passa da un
+  // canale all'altro e WiFi.channel() riporta quello del momento: il
+  // 2026-12-12 ha scritto "da 13 a 1" e "da 1 a 13" nel giro di 5 s senza che
+  // il router avesse cambiato niente.
+  if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) return;
   const uint8_t c = net_channel();
   if (c == 0) return;
   if (s_canale == 0) { s_canale = c; s_persoVisto = s_wifiPersoMs; return; }
@@ -4131,7 +4154,7 @@ static void showPage(uint8_t i)
       break;
   }
 
-  pannello.hibernate();
+  pannelloDorme();
   contaRefresh("pagina", true, millis() - t0);
   s_epdUltimoMs   = millis() - t0;
   segnaFull();                  // il cambio pagina e' sempre un completo
@@ -4177,6 +4200,15 @@ void setup()
 
   Serial.println();
   Serial.println("=== MeteoHub_S3 — hub della stazione meteo ===");
+
+#if HUB_SENZA_PANNELLO
+  // Il bus SPI serve comunque, alla card: sd_begin() non chiama SPI.begin()
+  // (vedi sd_logger.h), quindi lo apre lo sketch, sugli stessi pin. Il CS
+  // passato e' quello della card, non piu' quello del pannello, che non c'e'.
+  Serial.println("[epd] variante SENZA PANNELLO: solo web UI");
+  SPI.end();
+  SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, PIN_SD_CS);
+#else
   Serial.printf("[epd] driver: %s\n", EPD_DRIVER_NAME);
 
   // Pin SPI espliciti: sono gia' i default della XIAO, ma scriverli qui rende
@@ -4203,6 +4235,7 @@ void setup()
   Serial.printf("[epd] tempi nominali: completo %u ms, parziale %u ms\n",
                 (unsigned)EPD_DRIVER::full_refresh_time,
                 (unsigned)EPD_DRIVER::partial_refresh_time);
+#endif
 
   // Orologio prima dell'hub: remote_nodes data i DATA con rtctime_now(), e un
   // modulo che parte con l'orologio a zero attribuisce il primo pacchetto al
@@ -4282,13 +4315,15 @@ void setup()
   pages_begin();
   msg_begin();
 
+#if !HUB_SENZA_PANNELLO
   Serial.printf("[epd] BOOT breve: pagina successiva. Rotazione %s.\n",
                 pages_rotazione() ? "attiva" : "spenta");
   showPage(pages_current());
+#endif
   Serial.printf("[hub] pronto: ESP-NOW %s, canale %u, %d nodi, SD %s, http://%s.local/\n",
                 remote_ready() ? "attivo" : "NON attivo",
                 (unsigned)net_channel(), remote_count(),
-                sd_mounted() ? "ok" : "assente", OTA_HOSTNAME);
+                sd_mounted() ? "ok" : "assente", net_hostname());
 }
 
 void loop()
@@ -4415,10 +4450,13 @@ void loop()
     // Si va sulla pagina dei nodi (slot 0, che esiste sempre) e si ridisegna
     // subito: un comando che non si vede sul pannello e' un comando di cui non
     // si sa se e' arrivato.
+#if !HUB_SENZA_PANNELLO
     pages_goto(0);
     showPage(0);
     return;
+#endif
   }
+#if !HUB_SENZA_PANNELLO
   if (ev == BOOT_BREVE)
   {
     // A mano si scorrono anche le pagine escluse dalla rotazione: il tasto e'
@@ -4426,6 +4464,7 @@ void loop()
     showPage(pages_manual_next());
     return;
   }
+#endif
 
   // La finestra scade da sola: quando succede, il pannello mostrerebbe ancora
   // il conto alla rovescia fino al refresh di cadenza (5 minuti dopo).
@@ -4439,6 +4478,18 @@ void loop()
                             : "finestra di associazione chiusa");
     }
   }
+
+#if HUB_SENZA_PANNELLO
+  // Senza pannello il loop() finisce qui: tutto quello che segue decide QUANDO
+  // ridisegnare il vetro (pagine, rotazione, messaggi, ore di silenzio,
+  // firme). Le rotte web che accodano quei comandi non sono registrate in
+  // questa variante, ma le code si svuotano lo stesso: un flag rimasto alto
+  // per sempre non fa danni oggi, e domani confonderebbe chi lo legge.
+  s_paginaChiesta  = -1;
+  s_refreshChiesto = false;
+  s_rientroChiesto = false;
+  return;
+#endif
 
   // --- comandi che arrivano dalla web UI (accodati, vedi app_chiedi_*) -----
   if (s_paginaChiesta >= 0)
@@ -4573,7 +4624,7 @@ void loop()
 
           const uint32_t t0 = millis();
           screenImmagine(s_silImgNome);
-          pannello.hibernate();
+          pannelloDorme();
           contaRefresh("silenzio", true, millis() - t0);
           s_epdUltimoMs  = millis() - t0;
           segnaFull();
@@ -4721,7 +4772,7 @@ void loop()
                       (millis() - s_fullUltimoMs >= FULL_OGNI_MS);
     const uint32_t t0 = millis();
     screenNodi(full);
-    pannello.hibernate();
+    pannelloDorme();
 
     s_nodiParziali = full ? 0 : s_nodiParziali + 1;
     s_nodiDirty    = false;

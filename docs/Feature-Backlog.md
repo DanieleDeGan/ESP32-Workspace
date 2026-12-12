@@ -51,6 +51,73 @@ sono classificate "costo medio" e non "alto".
 
 ## Da fare
 
+### 46. Il secondo impianto, da regalare: il piano (2026-12-12)
+**Cosa**: una copia della stazione per una casa lontana — hub **senza
+pannello** (solo web UI) e nodi XIAO C3 — che si deve poter seguire e
+aggiornare **senza andarci**. Quattro passi, nell'ordine confermato
+dall'utente:
+1. **Flag `HUB_SENZA_PANNELLO`** — **FATTO il 2026-12-12**
+   (`projects/MeteoHub_S3/variante.h`, vedi il `CLAUDE.md` del progetto).
+   Compilato in entrambe le varianti, mai caricato.
+2. **Dashboard sulla card pensata per l'hub senza pannello** — **FATTA il
+   2026-12-12**: `projects/MeteoHub_S3/www/casa.html`, provata con i dati veri
+   dell'hub di casa tramite un proxy locale (card non toccata). Resta da
+   togliere `/pannello` e `/immagini` dal piede delle pagine nel firmware
+   quando gira la variante senza pannello.
+3. **Portale di configurazione del WiFi**, e con lui **tutti i segreti in NVS**
+   invece che in `secrets.h`: WiFi, password della web UI, chiave ESP-NOW.
+   È il prerequisito del passo 4 — un `.bin` senza segreti si può pubblicare.
+   **FATTO il 2026-12-12, in funzione sull'hub di casa (`v87`)**: `net_cfg.*`
+   + portale in `net_ota.cpp`, dettagli nel `CLAUDE.md` del progetto. Provati
+   su hardware la semina da `secrets.h`, il ritorno alle credenziali di prima
+   dopo una password sbagliata (+47 s), il portale aperto a mano e la sua
+   chiusura automatica. **La pagina non si apre da sola** sul Samsung
+   dell'utente: si raggiunge con «Gestisci router» o `192.168.4.1`, e così
+   resta (deciso). Il `.bin` compilato senza `secrets.h` non contiene SSID né
+   password.
+   La chiave ESP-NOW arriverà col passo 5, che è dove serve.
+4. **L'hub si aggiorna da solo da un indirizzo pubblico** (voce 47), poi
+5. **Configurazione dei nodi dall'hub** (voce 11) con dentro le credenziali
+   del WiFi e il comando «aggiornati»: il nodo scarica il firmware **dall'hub
+   in LAN**, che l'ha preso da internet per lui.
+**Fuori dal firmware**: per guardare la dashboard da casa serve comunque una
+VPN verso quella rete (Tailscale come subnet router, o la VPN del router).
+Per gli aggiornamenti, col passo 4, no.
+
+### 47. Aggiornamento automatico dell'hub da un indirizzo pubblico (2026-12-12)
+**Cosa**: ogni N ore (configurabile) l'hub legge un `manifest.json` pubblico —
+per variante: versione, URL del `.bin`, dimensione, SHA-256, firma — e se c'è
+una versione più nuova la scarica in HTTPS e la scrive con `Update`.
+**Perché**: è l'hub che chiama fuori, quindi non serve aprire niente sul
+router di una casa lontana. È la via degli aggiornamenti; la VPN resta per
+guardare.
+**Decisioni prese**:
+- **Hosting**: GitHub Pages per il manifest, GitHub Releases per i `.bin`.
+  Gratis, HTTPS, nessun server da tenere vivo. Possibile **solo dopo il passo 3
+  della voce 46**: oggi un `.bin` contiene il WiFi in chiaro (regola del repo
+  pubblico).
+- **Firma, non solo HTTPS**: il manifest è firmato con una chiave privata che
+  sta sul PC; nel firmware c'è la pubblica. HTTPS protegge il trasporto, non
+  dice chi ha pubblicato.
+- **Una voce per variante** (hub con pannello, senza pannello, XIAO semplice,
+  nodo): ogni scheda legge solo la sua, un binario sbagliato non si installa.
+- **Si installa di notte o su comando**, non appena trovato: 1,5 MB sono decine
+  di secondi di `loop()` fermo, cioè DATA dei nodi non prelevati. Watchdog
+  alimentato dalla callback di progresso, come nell'OTA di oggi.
+- **L'hub manda la sua versione nella richiesta del manifest**: da lontano non
+  si può rileggere `/api/stato` dopo un OTA (regola dei default NVS nel
+  `CLAUDE.md` alla radice), e così almeno si sa chi gira con cosa.
+**Rollback: verificato il 2026-12-12 che c'è**, con una correzione da fare.
+Il core 3.3.10 per l'S3 ha `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` (sdkconfig
+di `esp32s3-libs`), **ma** `initArduino()` dichiara valida l'app appena parte,
+prima di `setup()` (`esp32-hal-misc.c:315`), a meno che lo sketch non
+ridefinisca `verifyRollbackLater()` (weak) facendogli tornare `true`. Quindi:
+ridefinirla, e chiamare `esp_ota_mark_app_valid_cancel_rollback()` solo dopo un
+controllo di salute (WiFi su, card montata, qualche minuto di `loop()` vivo).
+Così un firmware che si pianta — anche col watchdog — al riavvio torna da solo
+al precedente. Senza questo, un firmware rotto su una scheda a 300 km la
+fermerebbe finché qualcuno non ci va col cavo.
+
 ### 42. Le due previsioni a confronto: la UI e il giudizio
 **Cosa**: leggere `/cielo/AAAA-MM.csv` (`GET /api/cielo/registro`) e
 rispondere con un numero a *«la mia regola empirica vale qualcosa?»*: per ogni
@@ -615,7 +682,12 @@ tre) invece dei 300 ms fissi del progetto di agosto (+34 %).
 **Cosa si configura**: durata del sonno, N, sveglio/deep sleep (è `s_sleepOn`,
 esiste già; sveglio senza limite di tempo ma con una **soglia di batteria** che
 lo rimanda a dormire), nome (con spostamento degli storici: voce 13), e le
-azioni riavvia, azzera contatori, dissociati (voce 36). **Non** l'altitudine:
+azioni riavvia, azzera contatori, dissociati (voce 36). **Dal 2026-12-12 anche
+le credenziali del WiFi** (per l'impianto da regalare, lontano: senza, un nodo
+non si aggiorna più da remoto): messaggio proprio `LINK_MSG_WIFI` perché in un
+COMMAND non ci stanno, cifrato AES-GCM con chiave condivisa in `secrets.h`, e
+il nodo tiene anche le vecchie per riprovare se le nuove falliscono — dettagli
+nella Fase 7, *«Aggiunta del 2026-12-12»*. **Non** l'altitudine:
 il nodo manda la pressione alla stazione e la riduzione la fa l'hub, quindi
 serve un'altitudine per nodo **sull'hub**, che è un'altra cosa.
 **Attenzione**: l'ACK di ESP-NOW **non** può portare la configurazione — è di

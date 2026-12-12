@@ -65,3 +65,12 @@ WebServer& net_server();
 // richiesta e' autorizzata oppure se l'autenticazione e' disattivata.
 // Chi la usa deve rispondere con server.requestAuthentication() se false.
 bool net_webAuthOk();
+
+// Il nome host in uso (dalla NVS, vedi net_cfg.h).
+const char* net_hostname();
+
+// Il portale di configurazione e' aperto? (rete MeteoHub-XXXX, pagina /wifi)
+bool net_portale_attivo();
+
+// La richiesta in corso arriva dalla rete del portale (e non da quella di casa)?
+bool net_richiesta_dal_portale();
