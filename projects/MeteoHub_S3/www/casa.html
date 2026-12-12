@@ -121,6 +121,17 @@
  svg.g text{fill:var(--dim);font-size:11px}
  svg.g .asse{stroke:var(--bordo);stroke-width:1}
 
+ /* --- aggiornamenti --------------------------------------------------- */
+ .agg{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+ .agg .testo{flex:1 1 260px;font-size:.9rem;line-height:1.5}
+ .agg .bottoni{display:flex;gap:8px;flex-wrap:wrap}
+ .btn{border:0;border-radius:10px;padding:9px 14px;font:inherit;font-size:.88rem;cursor:pointer;
+  background:var(--bg);color:var(--tx)}
+ .btn.primo{background:var(--acc);color:#fff;font-weight:650}
+ .btn:disabled{opacity:.5;cursor:default}
+ .agg .nuova{color:var(--acc);font-weight:650}
+ .agg .male{color:var(--ko)}
+
  /* --- piede ----------------------------------------------------------- */
  footer{margin-top:1.8rem;font-size:.8rem;color:var(--dim)}
  footer nav{display:flex;flex-wrap:wrap;gap:.4rem 1rem;margin-top:.6rem}
@@ -167,6 +178,15 @@
  <div id="grafico"></div>
  <div class="riass" id="riass"></div>
  <div class="nota" id="nota"></div>
+</div>
+
+<h2>Aggiornamenti</h2>
+<div class="card agg" id="aggCard">
+ <div class="testo" id="aggTesto">lettura&hellip;</div>
+ <div class="bottoni">
+  <button class="btn" id="aggControlla" type="button">Controlla aggiornamenti</button>
+  <button class="btn primo" id="aggInstalla" type="button" hidden>Installa</button>
+ </div>
 </div>
 
 <footer>
@@ -355,6 +375,92 @@ function disegnaStato(s){
   $('hub').textContent='Hub '+(s.fw||'')+' · '+(s.sd?fmt(s.sd_liberi_mb/1024,1)+' GB liberi sulla scheda':'scheda assente')+
     ' · acceso da '+durata(s.uptime||0);
 }
+
+// ---------------------------------------------------------------------
+// Aggiornamenti (aggiorna.cpp nel firmware): una riga sola quando non c'e'
+// niente da fare, un pulsante quando c'e'. Il testo dell'hub e' tecnico
+// ("manifest non raggiungibile"): qui diventa una frase per chi non sa cos'e'
+// un manifest. Le stesse cose, piu' le impostazioni, sono in fondo a /update.
+// ---------------------------------------------------------------------
+let AGG=null, aggOcc=false;
+function frase(d){
+  const e=d.esito||'';
+  if(d.da_verificare) return 'La versione <b>'+esc(d.versione)+'</b> \u00e8 appena stata installata: si conferma da sola entro due minuti.';
+  if(d.disponibile) return '<span class="nuova">\u00c8 disponibile la versione '+esc(d.disponibile.versione)+'.</span>';
+  if(e.startsWith('aggiornato')) return 'Il programma dell\u2019hub \u00e8 aggiornato.';
+  if(e.startsWith('mai')) return 'Non ha ancora controllato se ci sono aggiornamenti.';
+  if(e.startsWith('manifest non raggiungibile')) return 'Non riesce a controllare adesso: l\u2019hub non arriva a internet.';
+  if(e.startsWith('FIRMA')) return '<span class="male">Ha rifiutato un aggiornamento con la firma non valida.</span>';
+  if(e.indexOf('scartata')>=0) return 'La versione v'+d.scartata+' non funzionava ed \u00e8 stata scartata da sola: si aspetta la prossima.';
+  if(e.startsWith('nessuna versione')) return 'Per questo hub non ci sono ancora versioni pubblicate.';
+  return esc(e);
+}
+function disegnaAgg(d){
+  AGG=d;
+  const modo={spento:'aggiornamenti automatici spenti',avvisa:'avvisa soltanto',notte:'si aggiorna da solo di notte'}[d.modo]||'';
+  let h='Versione <b>'+esc(d.versione)+'</b> \u00b7 '+frase(d);
+  const dett=[];
+  if(d.ultimo_controllo) dett.push('controllato il '+esc(d.ultimo_controllo.slice(8,10)+'/'+d.ultimo_controllo.slice(5,7))+' alle '+esc(d.ultimo_controllo.slice(11,16)));
+  if(modo) dett.push(modo);
+  if(dett.length) h+='<br><span class="dim">'+dett.join(' \u00b7 ')+'</span>';
+  if(d.esito_installazione) h+='<br><span class="male">Ultima installazione non riuscita: '+esc(d.esito_installazione)+'</span>';
+  if(!aggOcc) $('aggTesto').innerHTML=h;
+  const puo=!!d.disponibile && !d.da_verificare;
+  $('aggInstalla').hidden=!puo;
+  if(puo) $('aggInstalla').textContent='Installa la '+d.disponibile.versione;
+}
+const aggiornaAgg=()=>leggiJson('/api/aggiorna').then(disegnaAgg).catch(e=>console.warn(e));
+const attendi=ms=>new Promise(r=>setTimeout(r,ms));
+
+$('aggControlla').onclick=async()=>{
+  if(aggOcc) return;
+  aggOcc=true; $('aggControlla').disabled=true;
+  $('aggTesto').textContent='Controllo in corso\u2026';
+  const prima=AGG?AGG.ultimo_controllo:null;
+  // La richiesta si accoda: lo fa il loop dell'hub, di solito in un paio di
+  // secondi. Si rilegge finche' l'ora dell'ultimo controllo non cambia.
+  try{
+    await fetch('/api/aggiorna/controlla',{method:'POST'});
+    for(let i=0;i<12;i++){
+      await attendi(1500);
+      const d=await leggiJson('/api/aggiorna');
+      if(d.ultimo_controllo!==prima||i===11){ aggOcc=false; disegnaAgg(d); break; }
+    }
+  }catch(e){ aggOcc=false; $('aggTesto').innerHTML='<span class="male">L\u2019hub non risponde.</span>'; }
+  aggOcc=false; $('aggControlla').disabled=false;
+};
+
+$('aggInstalla').onclick=async()=>{
+  if(!AGG||!AGG.disponibile) return;
+  const nuova=AGG.disponibile.versione, vecchia=AGG.versione;
+  if(!confirm('Installare la versione '+nuova+'?\nL\u2019hub scarica il programma nuovo e si riavvia: torna fra circa un minuto. Se la versione nuova non funziona, torna da solo a quella di adesso.')) return;
+  aggOcc=true; $('aggInstalla').disabled=true; $('aggControlla').disabled=true;
+  const r=await fetch('/api/aggiorna/installa',{method:'POST'}).catch(()=>null);
+  if(!r||!r.ok){
+    const t=r?await r.text():'hub non raggiungibile';
+    aggOcc=false; $('aggInstalla').disabled=false; $('aggControlla').disabled=false;
+    $('aggTesto').innerHTML='<span class="male">'+esc(t)+'</span>'; return;
+  }
+  // Si aspetta che l'hub sparisca (sta scaricando e riavviando) e torni.
+  // Non si ricarica la pagina prima: l'esito si legge da /api/aggiorna.
+  const t0=Date.now();
+  while(Date.now()-t0<240000){
+    const sec=Math.round((Date.now()-t0)/1000);
+    $('aggTesto').textContent='Installo la '+nuova+'\u2026 ('+sec+' s) L\u2019hub si riavvia da solo, non spegnerlo.';
+    await attendi(4000);
+    try{
+      const d=await leggiJson('/api/aggiorna');
+      if(d.versione===nuova){ aggOcc=false; location.reload(); return; }
+      if(d.versione===vecchia && d.scartata>=parseInt(nuova.slice(1),10)){
+        aggOcc=false; disegnaAgg(d);
+        $('aggTesto').innerHTML='<span class="male">La '+esc(nuova)+' non \u00e8 partita bene: l\u2019hub \u00e8 tornato da solo alla '+esc(vecchia)+'.</span>';
+        return;
+      }
+      if(d.esito_installazione && Date.now()-t0>20000 && d.versione===vecchia){ aggOcc=false; disegnaAgg(d); return; }
+    }catch(e){ /* sta riavviando: e' normale */ }
+  }
+  aggOcc=false; $('aggTesto').innerHTML='<span class="male">L\u2019hub non \u00e8 ancora tornato dopo 4 minuti: ricarica la pagina fra poco.</span>';
+};
 
 function aggiornaAdesso(){
   return Promise.allSettled([
@@ -613,6 +719,8 @@ segmento('segP','p','p');
 // lo storico. Poi: i nodi ogni minuto (trasmettono ogni cinque), il cielo
 // ogni dieci (l'hub lo rinfresca ogni mezz'ora), lo storico ogni dieci.
 aggiornaAdesso().then(caricaStorico);
+aggiornaAgg();
+setInterval(()=>{ if(!aggOcc) aggiornaAgg(); },60000);
 aggiornaCielo();
 setInterval(aggiornaAdesso,60000);
 setInterval(aggiornaCielo,600000);
