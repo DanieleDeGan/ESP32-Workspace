@@ -426,6 +426,44 @@ bool Link_Hub_SendCommandEx(const uint8_t mac[6], link_message_t *msg,
  */
 bool Link_Hub_TakeConfigReq(uint8_t mac_out[6], link_message_t *req_out, uint32_t *rx_ms_out);
 
+/**
+ * LA RISPOSTA NON ASPETTA IL loop() (2026-12-12). Avvia un piccolo task della
+ * libreria, su core 0 e con priorita' sopra il loop(), che risponde DA SOLO
+ * a ogni CONFIG_REQ appena arriva: qualunque cosa stia facendo il loop() --
+ * un refresh e-ink da 2,6 s, una richiesta HTTPS, un file mandato a un
+ * browser -- il nodo dall'altra parte ha la risposta in pochi millisecondi e
+ * puo' spegnere la radio. E' l'unico task che questa libreria avvia, e solo
+ * sull'hub, solo se lo si chiede.
+ *
+ * Cosa risponde: la "risposta pronta" di quel nodo (Link_Hub_SetConfigReply)
+ * se la sua revisione (seq) e' diversa da quella che il nodo dichiara di avere,
+ * altrimenti "niente" (un COMMAND con seq = revisione del nodo).
+ *
+ * La risposta parte con esp_now_send() verso il MAC, UN tentativo e senza
+ * aspettare l'ACK: se si perde il nodo va in timeout e richiede al giro dopo.
+ * Non passa dall'oggetto peer, cosi' un Link_Hub_ForgetPeer() contemporaneo
+ * non lascia il task con un puntatore appeso.
+ *
+ * Le richieste restano comunque disponibili a Link_Hub_TakeConfigReq() per
+ * l'applicazione (che ci legge i valori in vigore sul nodo), ma con l'auto-
+ * risposta attiva l'applicazione NON deve rispondere: lo ha gia' fatto il task.
+ * Ritorna false se non si e' un hub o se task/coda non si creano.
+ */
+bool Link_Hub_StartAutoReply(void);
+
+/** La "risposta pronta" per un nodo: la configurazione da mandargli alla sua
+ *  prossima richiesta (seq = revisione; protocol/msg_type/node_type li mette
+ *  la libreria). Si chiama dal loop() quando la configurazione cambia, non a
+ *  ogni giro. reply == NULL la toglie: da li' si risponde "niente".
+ *  false se quel MAC non e' un peer. */
+bool Link_Hub_SetConfigReply(const uint8_t mac[6], const link_message_t *reply);
+
+/** Le risposte date dal task a quel nodo: quante, quante rifiutate dal
+ *  driver, l'attesa dell'ultima e la massima (dall'arrivo della richiesta
+ *  alla spedizione della risposta). Ogni puntatore puo' essere NULL. */
+bool Link_Hub_AutoReplyStats(const uint8_t mac[6], uint32_t *servite, uint32_t *ko,
+                             uint32_t *attesa_ms, uint32_t *attesa_max_ms);
+
 /* -------------------------------------------------------------------------
  *  L'orecchio: chi bussa e non entra
  * -------------------------------------------------------------------------

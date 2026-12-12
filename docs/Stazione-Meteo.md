@@ -3144,6 +3144,10 @@ canale), l'OTA no.
 chiede dopo ogni DATA e riporta la latenza. Primo dato: **4 ms** di andata e
 ritorno visti dal nodo, **1 ms** d'attesa sull'hub. Resta da raccogliere la
 coda (refresh e-ink, HTTPS) prima di scegliere N per il nodo a batteria.
+**Superato dalla `v93`**: le risposte le dà un task della libreria
+(`Link_Hub_StartAutoReply`) e non il `loop()`, quindi la coda non c'è più —
+provato bloccando il `loop()` 20 s: risposta in 3 ms. Il timeout del nodo a
+batteria può stare sui ~100 ms.
 
 **Le regole del progetto di agosto che restano**, più due nuove:
 

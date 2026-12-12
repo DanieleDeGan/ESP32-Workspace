@@ -42,6 +42,8 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `Link_Node_RequestConfig(req, reply, timeout, &lat)` | **la configurazione dall'hub** (2026-12-12): manda una `CONFIG_REQ` e aspetta il COMMAND di risposta; 1 risposta, 0 timeout, -1 non partita. Non tocca il `seq` dei DATA |
 | `Link_Hub_TakeConfigReq(mac, req, &rx_ms)` | preleva una `CONFIG_REQ` in attesa, a turno fra i peer: si tiene nel peer come il WELCOME e si serve dal `loop()` |
 | `Link_Hub_SendCommandEx(mac, msg, tentativi, timeout)` | COMMAND con tentativi scelti: la risposta a una richiesta va con **uno solo** |
+| `Link_Hub_StartAutoReply()` | **l'unico task della libreria**, solo sull'hub e solo se chiesto: risponde alle `CONFIG_REQ` appena arrivano, senza aspettare il `loop()` |
+| `Link_Hub_SetConfigReply(mac, msg)` / `Link_Hub_AutoReplyStats(mac, …)` | la «risposta pronta» di un nodo (mandata se la revisione è diversa da quella del nodo, sennò «niente») e le statistiche delle risposte date |
 
 
 Libreria per reti di sensori/attuatori: una board fa da **hub** e riceve dati da
@@ -63,6 +65,21 @@ indipendentemente dalla callback dell'app. Lato hub la richiesta si tiene nel
 peer (`reqPending`, `lastReq`, `reqRxMs` sotto `g_link_registry_mux`) e la
 risposta parte dal `loop()`. Progetto completo: Fase 7 di
 `docs/Stazione-Meteo.md`, «Revisione del 2026-10-11».
+
+**L'auto-risposta** (hub `v93`, 2026-12-12). Con le risposte dal `loop()` una
+richiesta poteva aspettare fino a 2,6 s (refresh e-ink), cioè radio accesa sul
+nodo a batteria. Ora `onReceive()` accoda MAC + revisione + istante e un task
+(core 0, priorità 5: sopra il `loop()`, sotto il driver WiFi a 23; stack 3 kB)
+risponde con `esp_now_send()` **verso il MAC, senza passare dal `LinkPeer`**:
+un `Link_Hub_ForgetPeer()` contemporaneo non gli lascia un puntatore appeso.
+Un tentativo, senza aspettare l'ACK: se si perde, il nodo va in timeout e
+richiede. La regola «nessun task oltre al display» del `CLAUDE.md` alla radice
+prevede proprio questa eccezione (lavoro che non può aspettare il `loop()`).
+- **Provato il 2026-12-12 bloccando apposta il `loop()` dell'hub per 20 s**
+  (`/api/prova/blocco?s=20`) attorno a una richiesta del nodo a muro: attesa
+  sull'hub **0 ms**, risposta vista dal nodo **3 ms**.
+- Le richieste restano disponibili a `Link_Hub_TakeConfigReq()`, ma con
+  l'auto-risposta attiva l'applicazione **non** deve rispondere.
 
 **Protocollo** (`link_message_t`, 37 byte, ben sotto i 250 byte limite
 ESP-NOW v1.0): `protocol_version`/`msg_type` (HELLO/WELCOME/DATA/COMMAND)/

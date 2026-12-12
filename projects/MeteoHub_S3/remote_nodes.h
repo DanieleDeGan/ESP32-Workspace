@@ -140,6 +140,10 @@ bool remote_begin(const char* selfName, uint8_t channel);
 // true se remote_begin() e' andata a buon fine.
 bool remote_ready();
 
+// Le richieste di configurazione dei nodi le serve il task della libreria
+// (Link_Hub_StartAutoReply) e non il loop()? (v93)
+bool remote_auto_risposta();
+
 // Da chiamare a ogni giro di loop(): manda i WELCOME accodati, rilegge il
 // registro peer della libreria e aggiorna lo stato "muto". Non blocca,
 // tranne per l'invio di un WELCOME durante una finestra di pairing.

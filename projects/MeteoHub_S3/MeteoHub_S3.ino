@@ -200,7 +200,7 @@
 // quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
 // cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
 // il registro delle cadute in net_ota.cpp.
-static const char FW_VERSION[] = "v92";
+static const char FW_VERSION[] = "v93";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -4365,11 +4365,21 @@ void loop()
     Serial.flush();
     const uint32_t fine = millis() + secondi * 1000UL;
     while ((int32_t)(millis() - fine) < 0) { /* apposta: niente wdt_reset */ }
-    // Ci si arriva SOLO se il watchdog non ha fatto il suo lavoro. Non e' un
-    // errore del comando: e' il risultato negativo, e va detto forte.
-    Serial.println("[prova] FALLITA: il blocco e' finito e la scheda non e' "
-                   "ripartita. Il watchdog NON sta funzionando.");
-    evento("prova_blocco", "FALLITA: nessun riavvio, il watchdog non funziona");
+    // Un blocco piu' corto del timeout non deve far ripartire niente: e' il
+    // modo di fermare il loop() apposta per altre prove (il 2026-12-12, 20 s
+    // per vedere che le richieste dei nodi le serve il task della libreria).
+    // Scrivere "FALLITA" li' sarebbe un falso allarme nel diario.
+    if (secondi * 1000UL < WDT_TIMEOUT_MS) {
+      Serial.printf("[prova] blocco di %lu s finito: sotto il timeout del "
+                    "watchdog, nessun riavvio atteso\n", (unsigned long)secondi);
+      evento("prova_blocco", "blocco breve finito: sotto il timeout del watchdog, nessun riavvio atteso");
+    } else {
+      // Ci si arriva SOLO se il watchdog non ha fatto il suo lavoro. Non e' un
+      // errore del comando: e' il risultato negativo, e va detto forte.
+      Serial.println("[prova] FALLITA: il blocco e' finito e la scheda non e' "
+                     "ripartita. Il watchdog NON sta funzionando.");
+      evento("prova_blocco", "FALLITA: nessun riavvio, il watchdog non funziona");
+    }
     t = millis();
   }
 

@@ -25,6 +25,10 @@ void link_notify_app(const uint8_t mac[6], const link_message_t *msg);
  *  che lo sta aspettando. Gira sul task del driver WiFi: copia e segnala. */
 void link_node_on_command(const link_message_t *msg);
 
+/** Lato hub: una CONFIG_REQ da accodare al task dell'auto-risposta, se attivo.
+ *  Gira sul task del driver WiFi: accoda e basta, non blocca. */
+void link_hub_on_config_req(const uint8_t mac[6], uint32_t seq, uint32_t rx_ms);
+
 /** Identita' di questo dispositivo, impostata da Link_Init(), letta da
  *  entrambi i ruoli (usata per timbrare name/node_type sui messaggi in uscita). */
 extern link_node_type_t g_link_self_type;
@@ -90,6 +94,10 @@ public:
     bool reqPending = false;       // lato hub: CONFIG_REQ arrivata, non ancora servita
     link_message_t lastReq = {};   // l'ultima CONFIG_REQ (una sola: la nuova sostituisce)
     uint32_t reqRxMs = 0;          // millis() al suo arrivo
+    // L'auto-risposta (Link_Hub_StartAutoReply), tutto sotto g_link_registry_mux:
+    link_message_t readyReply = {};
+    bool hasReadyReply = false;
+    uint32_t autoServite = 0, autoKo = 0, autoAttesaMs = 0, autoAttesaMaxMs = 0;
 
 private:
     // Segnala da onSent() (task del driver WiFi, spesso Core 0) a sendReliable()

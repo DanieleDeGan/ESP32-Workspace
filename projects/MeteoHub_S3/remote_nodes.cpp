@@ -73,6 +73,7 @@ static const uint32_t PERSI_SALTO_MAX = 1000;
 static RemoteNode s_nodi[REMOTE_MAX_NODES];
 static int        s_count   = 0;
 static bool       s_ready   = false;
+static bool     s_autoRisposta = false;   // le CONFIG_REQ le serve il task della libreria
 static bool       s_pairing = false;
 // Alzata quando cambia qualcosa di PERSISTITO (nodo nuovo, oppure nome/tipo
 // diversi da quelli salvati): remote_loop() la raccoglie e riscrive la NVS una
@@ -575,10 +576,19 @@ bool remote_begin(const char* selfName, uint8_t channel) {
   nvsRipristina();
   altCarica();
   remote_pairing_open(REMOTE_PAIRING_BOOT_S);
+
+  // Le risposte alle richieste di configurazione le da' un task della
+  // libreria, appena arrivano, senza aspettare questo loop() (che resta fermo
+  // fino a 2,6 s in un refresh dell'e-ink). Se non parte, risponde il loop()
+  // come nella v92: piu' lento, ma funziona.
+  s_autoRisposta = Link_Hub_StartAutoReply();
+  Serial.printf("[ESP-NOW] risposte alle richieste dei nodi: %s\n",
+                s_autoRisposta ? "dal task della libreria" : "dal loop() (task non partito)");
   return true;
 }
 
 bool remote_ready() { return s_ready; }
+bool remote_auto_risposta() { return s_autoRisposta; }
 
 void remote_on_data(remote_data_cb_t cb) { s_dataCb = cb; }
 
@@ -600,18 +610,24 @@ void remote_loop() {
       for (int i = 0; i < s_count; i++) {
         if (memcmp(s_nodi[i].mac, mac, 6) == 0) { r = &s_nodi[i]; break; }
       }
-      // Passo 1: la risposta e' sempre "niente" -- stessa revisione che il nodo
-      // dichiara di avere. I campi della configurazione vera arriveranno col
-      // passo 2; qui si misura soltanto.
-      link_message_t c = {};
-      c.seq = req.seq;
-      const uint32_t attesa = millis() - rxMs;
-      const bool ok = Link_Hub_SendCommandEx(mac, &c, 1, 100);
+      // Con l'auto-risposta attiva la risposta e' GIA' partita dal task della
+      // libreria: qui si registra soltanto, e l'attesa la misura lui. Senza,
+      // risponde il loop() ("niente", stessa revisione del nodo), un tentativo.
+      if (s_autoRisposta) {
+        if (r) r->cfgRichieste++;   // l'attesa la legge il giro qui sotto, dalla libreria
+      } else {
+        link_message_t c = {};
+        c.seq = req.seq;
+        const uint32_t attesa = millis() - rxMs;
+        const bool ok = Link_Hub_SendCommandEx(mac, &c, 1, 100);
+        if (r) {
+          r->cfgRichieste++;
+          if (!ok) r->cfgRisposteKo++;
+          r->cfgAttesaMs = attesa;
+          if (attesa > r->cfgAttesaMaxMs) r->cfgAttesaMaxMs = attesa;
+        }
+      }
       if (r) {
-        r->cfgRichieste++;
-        if (!ok) r->cfgRisposteKo++;
-        r->cfgAttesaMs = attesa;
-        if (attesa > r->cfgAttesaMaxMs) r->cfgAttesaMaxMs = attesa;
         const int32_t lat = isfinite(req.value[2]) ? (int32_t)req.value[2] : 0;
         if (lat != 0) {
           r->cfgLatenzaNodoMs = lat;
@@ -650,6 +666,11 @@ void remote_loop() {
     r->sogliaMutoS = sogliaMuto(r);
     r->silenzioS   = r->hasData ? (millis() - r->ultimoMs) / 1000 : 0;
     r->online      = r->hasData && (r->silenzioS < r->sogliaMutoS);
+    // Le risposte del task dell'auto-risposta: le conta la libreria, che le
+    // ha date. Lette qui e non quando si preleva la richiesta, perche' in
+    // quel momento il task puo' non aver ancora risposto.
+    if (s_autoRisposta && r->cfgRichieste)
+      Link_Hub_AutoReplyStats(r->mac, nullptr, &r->cfgRisposteKo, &r->cfgAttesaMs, &r->cfgAttesaMaxMs);
   }
 }
 

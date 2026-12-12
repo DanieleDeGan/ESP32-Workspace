@@ -20,6 +20,8 @@
 #include <Arduino.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include <esp_now.h>
 
 #define ESPNOW_LINK_MAX_PEERS ESP_NOW_MAX_TOTAL_PEER_NUM
 
@@ -491,6 +493,121 @@ bool Link_Hub_TakeConfigReq(uint8_t mac_out[6], link_message_t *req_out, uint32_
 bool Link_Hub_SendCommand(const uint8_t mac[6], link_message_t *msg)
 {
     return Link_Hub_SendCommandEx(mac, msg, 3, 300);
+}
+
+// ---------------------------------------------------------------------------
+//  L'auto-risposta alle CONFIG_REQ (vedi EspNowLink.h)
+// ---------------------------------------------------------------------------
+typedef struct {
+    uint8_t  mac[6];
+    uint32_t seq;      // la revisione che il nodo dichiara di avere
+    uint32_t rx_ms;
+} link_req_item_t;
+
+static QueueHandle_t s_req_queue = nullptr;
+
+static LinkPeer *peer_by_mac_locked(const uint8_t mac[6])
+{
+    for (int i = 0; i < s_peer_count; i++) {
+        if (s_peers[i] != nullptr && memcmp(s_peers[i]->addr(), mac, 6) == 0) return s_peers[i];
+    }
+    return nullptr;
+}
+
+void link_hub_on_config_req(const uint8_t mac[6], uint32_t seq, uint32_t rx_ms)
+{
+    if (s_req_queue == nullptr) return;   // auto-risposta spenta: ci pensa il loop()
+    link_req_item_t it;
+    memcpy(it.mac, mac, 6);
+    it.seq = seq;
+    it.rx_ms = rx_ms;
+    xQueueSend(s_req_queue, &it, 0);      // coda piena: la si perde, il nodo richiedera'
+}
+
+static void auto_reply_task(void *)
+{
+    link_req_item_t it;
+    for (;;) {
+        if (xQueueReceive(s_req_queue, &it, portMAX_DELAY) != pdTRUE) continue;
+
+        link_message_t r = {};
+        bool noto = false;
+        portENTER_CRITICAL(&s_registry_mux);
+        LinkPeer *p = peer_by_mac_locked(it.mac);
+        if (p != nullptr) {
+            noto = true;
+            // La configurazione solo se il nodo non ce l'ha gia': una revisione
+            // uguale a quella che dichiara vuol dire "niente di nuovo".
+            if (p->hasReadyReply && p->readyReply.seq != it.seq) r = p->readyReply;
+            else r.seq = it.seq;
+        }
+        portEXIT_CRITICAL(&s_registry_mux);
+        if (!noto) continue;   // dimenticato nel frattempo
+
+        r.protocol_version = LINK_PROTOCOL_VERSION;
+        r.msg_type = LINK_MSG_COMMAND;
+        r.node_type = LINK_NODE_HUB;
+        const esp_err_t e = esp_now_send(it.mac, (const uint8_t *)&r, sizeof(r));
+        const uint32_t attesa = millis() - it.rx_ms;
+
+        portENTER_CRITICAL(&s_registry_mux);
+        p = peer_by_mac_locked(it.mac);
+        if (p != nullptr) {
+            p->autoServite++;
+            if (e != ESP_OK) p->autoKo++;
+            p->autoAttesaMs = attesa;
+            if (attesa > p->autoAttesaMaxMs) p->autoAttesaMaxMs = attesa;
+        }
+        portEXIT_CRITICAL(&s_registry_mux);
+    }
+}
+
+bool Link_Hub_StartAutoReply(void)
+{
+    if (g_link_self_type != LINK_NODE_HUB) return false;
+    if (s_req_queue != nullptr) return true;
+    QueueHandle_t q = xQueueCreate(8, sizeof(link_req_item_t));
+    if (q == nullptr) return false;
+    // Core 0, dove il loop() Arduino non gira, e priorita' 5: sopra il loop()
+    // (1) e sotto il task del driver WiFi (23), che deve restare libero di
+    // consegnare. Lo stack e' piccolo: una copia di 37 byte e una chiamata al
+    // driver.
+    TaskHandle_t t = nullptr;
+    if (xTaskCreatePinnedToCore(auto_reply_task, "link_reply", 3072, nullptr, 5, &t, 0) != pdPASS) {
+        vQueueDelete(q);
+        return false;
+    }
+    s_req_queue = q;   // per ultimo: da qui onReceive comincia ad accodare
+    return true;
+}
+
+bool Link_Hub_SetConfigReply(const uint8_t mac[6], const link_message_t *reply)
+{
+    if (mac == nullptr) return false;
+    portENTER_CRITICAL(&s_registry_mux);
+    LinkPeer *p = peer_by_mac_locked(mac);
+    if (p != nullptr) {
+        if (reply != nullptr) { p->readyReply = *reply; p->hasReadyReply = true; }
+        else                  { p->hasReadyReply = false; }
+    }
+    portEXIT_CRITICAL(&s_registry_mux);
+    return p != nullptr;
+}
+
+bool Link_Hub_AutoReplyStats(const uint8_t mac[6], uint32_t *servite, uint32_t *ko,
+                             uint32_t *attesa_ms, uint32_t *attesa_max_ms)
+{
+    if (mac == nullptr) return false;
+    portENTER_CRITICAL(&s_registry_mux);
+    LinkPeer *p = peer_by_mac_locked(mac);
+    if (p != nullptr) {
+        if (servite)       *servite = p->autoServite;
+        if (ko)            *ko = p->autoKo;
+        if (attesa_ms)     *attesa_ms = p->autoAttesaMs;
+        if (attesa_max_ms) *attesa_max_ms = p->autoAttesaMaxMs;
+    }
+    portEXIT_CRITICAL(&s_registry_mux);
+    return p != nullptr;
 }
 
 bool Link_Hub_SendCommandEx(const uint8_t mac[6], link_message_t *msg,

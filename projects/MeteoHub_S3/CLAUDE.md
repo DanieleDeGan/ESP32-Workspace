@@ -65,6 +65,16 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
 
 **Vincoli e scelte da conoscere**:
 
+- **Dalla `v93` le risposte le dà il task della libreria**
+  (`Link_Hub_StartAutoReply()` in `remote_begin()`), non il `loop()`: con il
+  `loop()` bloccato apposta per 20 s il nodo ha avuto la risposta in 3 ms.
+  `remote_loop()` preleva ancora le richieste ma solo per registrarle;
+  l'attesa la conta la libreria (`Link_Hub_AutoReplyStats`), letta nel giro sui
+  nodi. Se il task non parte si torna alla risposta dal `loop()`
+  (`config.auto_risposta` in `/api/nodi` dice quale). **`/api/prova/blocco`
+  con meno di 60 s** non è più una prova del watchdog fallita: il diario
+  scrive «blocco breve» (nel sorgente dopo la `v93`, da pubblicare con la
+  prossima versione).
 - **Le richieste di configurazione dei nodi** (`v92`, 2026-12-12, passo 1
   della Fase 7): `remote_loop()`, subito dopo `Link_Hub_Poll()`, preleva una
   `CONFIG_REQ` per giro e risponde con un COMMAND «niente» (stessa revisione),

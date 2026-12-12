@@ -420,6 +420,7 @@ static void handleApiNodi() {
     // ancora riportato una latenza.
     if (r.cfgRichieste) {
       json += "\"config\":{\"richieste\":" + String(r.cfgRichieste);
+      json += ",\"auto_risposta\":"; json += remote_auto_risposta() ? "true" : "false";
       json += ",\"risposte_ko\":" + String(r.cfgRisposteKo);
       json += ",\"attesa_hub_ms\":" + String(r.cfgAttesaMs);
       json += ",\"attesa_hub_max_ms\":" + String(r.cfgAttesaMaxMs);

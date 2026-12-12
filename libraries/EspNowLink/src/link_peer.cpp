@@ -165,6 +165,9 @@ void LinkPeer::onReceive(const uint8_t *data, size_t len, bool broadcast)
     if (msg.msg_type == LINK_MSG_COMMAND && g_link_self_type != LINK_NODE_HUB) {
         link_node_on_command(&msg);
     }
+    if (msg.msg_type == LINK_MSG_CONFIG_REQ && g_link_self_type == LINK_NODE_HUB) {
+        link_hub_on_config_req(addr(), msg.seq, millis());
+    }
 
     // Fuori dal lock: la callback dell'app e' codice di altri, e la copia che
     // riceve (msg) e' locale, quindi non ha bisogno di protezione.
