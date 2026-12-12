@@ -24,6 +24,9 @@ CDC, deep sleep, OTA, scritture su SD, default NVS) `docs/Trappole-Hardware.md`.
 | `web_ui.h/.cpp` | pagine servite dalla scheda, tabella delle rotte e API — gli stessi endpoint di `EnvNode_C3`, più quelli del pannello |
 | `variante.h` | **quale hub si compila**: `HUB_SENZA_PANNELLO` (0 = con e-ink, 1 = solo web UI) e `HUB_PIN_SD_CS` (21 = Sense, 43 = XIAO semplice con modulo SD su D6). Incluso da `.ino`, `web_ui.cpp` e `sd_logger.cpp` |
 | `net_cfg.h/.cpp` | **le credenziali in NVS** (da `v84`, namespace `rete`): WiFi con la copia precedente per la prova, login web, password OTA, nome host. `secrets.h` le **semina** solo al primo avvio, poi vince la NVS |
+| `aggiorna.h/.cpp` | **l'hub si aggiorna da solo** (`v88`): manifest firmato su GitHub Pages, download HTTPS con verifica SHA-256, conferma del firmware nuovo dopo 2 minuti sani (altrimenti il bootloader torna indietro e la versione resta scartata). Rotte `/api/aggiorna*`, interfaccia in fondo a `/update` |
+| `aggiorna_chiave.h` | la chiave **pubblica** ECDSA P-256 con cui si verifica il manifest (impronta `60545b61a0efb348`). La privata non entra mai nel repo |
+| `tools/pubblica.py` | compila senza `secrets.h`, cerca i segreti nei `.bin`, carica la Release e **poi** il manifest firmato su `DanieleDeGan/meteohub-firmware`. `--prova` non pubblica niente; `--guasto` produce un firmware che riparte prima di confermarsi, per provare il rollback |
 | `secrets.h.example` | credenziali: si copia in `secrets.h`, **gitignorato**. Da `v84` **facoltativo**: senza, la scheda apre il portale e il `.bin` non contiene segreti |
 | `www/dashboard.html` | dashboard personalizzata dell'hub: confronto fra nodi, storico dai CSV, pressione/trend, salute della rete. **Non compilata**: si carica sulla card da `/pagine` (o dal vecchio `/dashboard-upload`) |
 | `www/casa.html` | **la home dell'hub senza pannello** (2026-12-12): fuori (Open-Meteo), i nodi a schede, previsione 12 h + 3 giorni, storico 24 h / 7 g (da `/api/nodi/serie`) e 30 g / 1 anno (da `/api/nodi/riepilogo`), pressione riportata al mare con lo scarto di `/api/nodi`. ECharts dal CDN con riserva SVG. Si carica sulla card come `dashboard`; `/pannello` e `/immagini` li aggiunge al piede solo se `/api/stato` dice `pannello: true`, ed è per questo che `controlla_piedi.py` non la controlla |
@@ -61,6 +64,66 @@ della radio, e quel compito lo fa ora la pagina messaggio, che si vede o non si
 vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
 
 **Vincoli e scelte da conoscere**:
+
+- **Aggiornamento automatico** (`v88`, 2026-12-12, `aggiorna.*`, voce 47 del
+  backlog). Ogni `ogni_h` ore (default 6, il primo controllo 3 minuti dopo il
+  boot) l'hub legge `manifest.json` e `manifest.sig` da
+  `https://danieledegan.github.io/meteohub-firmware/`.
+  - **La firma copre i byte esatti** del manifest (ECDSA P-256 su SHA-256):
+    niente canonicalizzazione JSON da sbagliare. Per questo il repo dei
+    firmware ha `* -text` in `.gitattributes`.
+  - **Una voce per variante** (`HUB_VARIANTE_ID` in `variante.h`, derivata dai
+    flag: `hub-pannello`, `hub-senza`, `-sdext`): un hub legge solo la sua.
+  - **Si installa solo un numero più alto** del proprio e mai una versione
+    `scartata`: un manifest vecchio ma firmato non fa tornare indietro.
+  - **Il .bin si verifica con lo SHA-256 mentre si scrive**, e `Update.end()`
+    si chiama solo se coincide; altrimenti `Update.abort()` (la seconda
+    regola del `CLAUDE.md` alla radice vale anche qui).
+  - **Modo** (`/update` o `POST /api/aggiorna`): `spento`, `avvisa`, `notte`
+    (installa verso le `ora_notte`, default 3, un tentativo per notte).
+    Default `AGGIORNA_MODO_DEFAULT` = notte, ed è un default NVS.
+  - **IL RITORNO AUTOMATICO.** Il bootloader del core 3.3.10 ha il rollback
+    (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`), ma `initArduino()` dichiara
+    valida l'app **prima di `setup()`** se `verifyRollbackLater()` (weak, in C)
+    torna false. Qui torna true (`extern "C"`, verificato nell'ELF che il
+    simbolo collegato è il nostro), e `aggiorna_loop()` conferma con
+    `esp_ota_mark_app_valid_cancel_rollback()` dopo **2 minuti di loop vivo col
+    WiFi visto**. Un firmware che riparte prima — crash, watchdog, riavvio —
+    al boot dopo torna al precedente; la versione installata era segnata in
+    NVS (`attesa`), quindi al boot si capisce che è tornato indietro, la si
+    segna `scartata` e il diario scrive `aggiornamento_annullato`. **Vale anche
+    per gli OTA a mano da `/update`.**
+  - **Il download blocca il `loop()`** (decine di secondi): si fa di notte o a
+    mano, col watchdog alimentato. Il manifest costa ~1-2 s ogni qualche ora,
+    nella fase `aggiorna` di `loop_max_dove`. Il DNS resta senza timeout,
+    come in `cielo.cpp`: un'interruzione di rete può costare qualche secondo
+    in più a quel controllo.
+  - **Quanti hub hanno scaricato una versione** lo dice il contatore dei
+    download degli asset della Release (`gh api repos/DanieleDeGan/meteohub-firmware/releases`):
+    GitHub Pages non tiene log, quindi lo `User-Agent` con versione e
+    variante non lo legge nessuno.
+  - **Si pubblica con `python tools/pubblica.py`** dopo aver alzato
+    `FW_VERSION`; senza `secrets.h` nel `.bin`, verificato dallo script.
+    Sorgenti e build stanno in cartelle **fisse** (`~/.meteohub/sorgenti`,
+    `~/.meteohub/build/<variante>`): in una cartella nuova arduino-cli
+    ricompila anche core e librerie, ~9 minuti misurati. Il push del
+    manifest passa le credenziali di `gh` solo a quel comando
+    (`-c credential.helper=!gh auth git-credential`): il git del PC non ne ha
+    per HTTPS, e la prima pubblicazione si era fermata lì.
+  - **PROVATO su hardware il 2026-12-12**, hub di casa:
+    1. v88 pubblicata (senza credenziali) caricata a mano da `/update` →
+       collegata con la NVS, `firmware_confermato` dopo 2 minuti; il controllo
+       del manifest con verifica della firma sulla scheda: **1177 ms**;
+    2. v89 installata **da GitHub** con `/api/aggiorna/installa`: download
+       e scrittura **21 s**, 35 s dal comando alla scheda di nuovo su,
+       confermata;
+    3. v90 pubblicata con `--guasto` (riparte 30 s dopo l'avvio): installata,
+       ripartita a +52 s, **il bootloader ha rimesso la v89** a +62 s;
+       `aggiornamento_annullato` nel diario, `scartata: 90`, e al controllo
+       dopo «v90 scartata in passato: aspetto una versione nuova».
+    La Release v90 resta su GitHub, dichiarata guasta nelle note: gli hub
+    che l'hanno scartata non la riprendono, e il manifest punta ormai alla
+    v91.
 
 - **Credenziali in NVS e portale di configurazione** (`v84`, 2026-12-12,
   `net_cfg.*` + `net_ota.cpp`). Nato per l'hub da regalare: lontano, va

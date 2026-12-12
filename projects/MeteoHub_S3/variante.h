@@ -31,6 +31,15 @@
 #define PORTALE_AP_PASS "meteohub"
 #endif
 
+// L'aggiornamento automatico (aggiorna.h): che cosa fa un hub che non ha
+// mai salvato una scelta. 0 = spento, 1 = controlla e avvisa soltanto,
+// 2 = installa da solo di notte. E' un default NVS: vale finche' qualcuno non
+// sceglie da /update, poi vince la scelta salvata (CLAUDE.md, regola dei
+// default NVS).
+#ifndef AGGIORNA_MODO_DEFAULT
+#define AGGIORNA_MODO_DEFAULT 2
+#endif
+
 // CS della microSD.
 //   21 -> XIAO ESP32-S3 SENSE: la card e' sulla scheda di espansione (il
 //         pin buono e' il 21, non il 3 dello schematico Seeed).
@@ -40,4 +49,20 @@
 //         la card non si monta.
 #ifndef HUB_PIN_SD_CS
 #define HUB_PIN_SD_CS 21
+#endif
+
+// L'identita' della variante nel manifest degli aggiornamenti: un hub legge
+// SOLO la sua voce, cosi' un binario senza pannello non finisce mai su un
+// hub col pannello (o con la card su un altro pin). Deriva dai due flag
+// sopra, quindi non si puo' dimenticare di cambiarla: tools/pubblica.py
+// compila ogni variante con gli stessi flag e la stessa regola.
+#if HUB_SENZA_PANNELLO
+  #define HUB_VARIANTE_BASE "hub-senza"
+#else
+  #define HUB_VARIANTE_BASE "hub-pannello"
+#endif
+#if HUB_PIN_SD_CS == 21
+  #define HUB_VARIANTE_ID HUB_VARIANTE_BASE
+#else
+  #define HUB_VARIANTE_ID HUB_VARIANTE_BASE "-sdext"
 #endif

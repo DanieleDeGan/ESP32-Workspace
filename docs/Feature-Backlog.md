@@ -76,7 +76,8 @@ dall'utente:
    resta (deciso). Il `.bin` compilato senza `secrets.h` non contiene SSID né
    password.
    La chiave ESP-NOW arriverà col passo 5, che è dove serve.
-4. **L'hub si aggiorna da solo da un indirizzo pubblico** (voce 47), poi
+4. **L'hub si aggiorna da solo da un indirizzo pubblico** (voce 47) —
+   **FATTO il 2026-12-12**, poi
 5. **Configurazione dei nodi dall'hub** (voce 11) con dentro le credenziali
    del WiFi e il comando «aggiornati»: il nodo scarica il firmware **dall'hub
    in LAN**, che l'ha preso da internet per lui.
@@ -84,7 +85,13 @@ dall'utente:
 VPN verso quella rete (Tailscale come subnet router, o la VPN del router).
 Per gli aggiornamenti, col passo 4, no.
 
-### 47. Aggiornamento automatico dell'hub da un indirizzo pubblico (2026-12-12)
+### 47. Aggiornamento automatico dell'hub da un indirizzo pubblico (2026-12-12) — FATTA (`v88`-`v91`)
+**FATTA il 2026-12-12** e provata sull'hub di casa: installazione da GitHub
+(v89) e ritorno automatico al firmware precedente con una versione guasta
+apposta (v90, scartata). Codice in `aggiorna.*`, pubblicazione con
+`tools/pubblica.py`, repo `DanieleDeGan/meteohub-firmware`; dettagli e numeri
+nel `CLAUDE.md` del progetto. Quello che segue è il progetto com'era.
+
 **Cosa**: ogni N ore (configurabile) l'hub legge un `manifest.json` pubblico —
 per variante: versione, URL del `.bin`, dimensione, SHA-256, firma — e se c'è
 una versione più nuova la scarica in HTTPS e la scrive con `Update`.

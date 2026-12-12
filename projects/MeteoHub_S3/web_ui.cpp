@@ -3020,6 +3020,10 @@ static const Rotta ROTTE[] = {
   { HTTP_GET,  "/wifi",                 nullptr,                     "rete WiFi dell'hub: stato, reti vicine, credenziali nuove (in net_ota.cpp, sempre nel firmware; dal portale senza login)", "" },
   { HTTP_GET,  "/api/wifi/stato",       nullptr,                     "connessione, rete, IP, nome host, portale aperto, esito dell'ultima prova di credenziali", "" },
   { HTTP_GET,  "/api/wifi/reti",        nullptr,                     "reti WiFi vicine (scansione asincrona: risponde in_corso finche' non ha finito)", "nuova=1 per rifarla" },
+  { HTTP_GET,  "/api/aggiorna",         nullptr,                     "aggiornamento automatico: variante, versione, modo, esito dell'ultimo controllo, versione disponibile, versione scartata, firmware da confermare (in aggiorna.cpp)", "" },
+  { HTTP_POST, "/api/aggiorna",         nullptr,                     "modo dell'aggiornamento automatico, ogni quante ore controllare, a che ora installare di notte", "modo=spento|avvisa|notte, ogni_h=1..48, ora=0..23" },
+  { HTTP_POST, "/api/aggiorna/controlla", nullptr,                   "legge subito il manifest firmato (accoda: lo fa il loop)", "" },
+  { HTTP_POST, "/api/aggiorna/installa",  nullptr,                   "scarica, verifica (SHA-256) e installa la versione disponibile, poi riavvia (accoda). 409 se non ce n'e' una o se il firmware attuale non e' ancora confermato", "" },
   { HTTP_POST, "/api/wifi/portale",     nullptr,                     "apre (10 minuti) o chiude la rete di configurazione MeteoHub-XXXX; chiuderla e' rifiutato se il WiFi di casa non va", "on=0|1" },
   { HTTP_POST, "/api/wifi",             nullptr,                     "salva credenziali nuove e le PROVA: se entro 40 s non si collega torna alle precedenti", "ssid, pass, host, wuser, wpass (form)" },
 };

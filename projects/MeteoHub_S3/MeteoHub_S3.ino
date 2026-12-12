@@ -97,6 +97,7 @@
 #include "web_ui.h"        // pagina di stato e API, registrate su net_server()
 #include "pages.h"        // il modello delle pagine: cosa mostrare e quando
 #include "messages.h"     // il messaggio attivo (NVS) e il suo archivio (SD)
+#include "aggiorna.h"     // l'hub si aggiorna da solo dal manifest firmato (v88)
 #include "cielo.h"        // la previsione VERA (Open-Meteo): il barometro di
                           // casa non sa che tempo fara', e questa lo sa
 #include "variante.h"      // HUB_SENZA_PANNELLO, HUB_PIN_SD_CS: quale hub si compila
@@ -199,7 +200,7 @@
 // quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
 // cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
 // il registro delle cadute in net_ota.cpp.
-static const char FW_VERSION[] = "v87";
+static const char FW_VERSION[] = "v91";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -4276,6 +4277,7 @@ void setup()
   // dentro il setup allungherebbe l'avvio per un'icona.
   cielo_begin();
   web_ui_begin();
+  aggiorna_begin();
   if (net_isConnected()) rtctime_onWifiConnected();
 
   // DOPO net_begin(): non perche' serva la connessione (Link_InitEx sta su col
@@ -4398,6 +4400,14 @@ void loop()
   cielo_loop();
   cieloRegistraTick();
   t = faseFine("cielo", t);
+
+  // L'aggiornamento automatico: quasi sempre niente. Ha una fase sua per la
+  // stessa ragione del cielo -- aspetta una macchina dall'altra parte di
+  // internet (il manifest, ogni qualche ora) -- e se un giorno diventa lenta
+  // deve vedersi in loop_max_dove. Il download vero (decine di secondi) sta
+  // qui dentro solo quando si installa, e finisce con un riavvio.
+  aggiorna_loop();
+  t = faseFine("aggiorna", t);
 
   // L'orologio e' diventato vero. Una riga sola per accensione, e vale la pena
   // perche' DATA TUTTO IL RESTO: le righe del diario e dei CSV scritte prima

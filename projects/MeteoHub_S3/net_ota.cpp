@@ -42,7 +42,7 @@ const char* net_hostname() { return cfg_host(); }
 static const char UPDATE_PAGE[] PROGMEM = R"HTML(
 <!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EnvNode-C3 &mdash; OTA</title><style>
+<title>MeteoHub &mdash; firmware</title><style>
  body{font-family:system-ui,Arial,sans-serif;background:#111;color:#eee;margin:0;padding:2rem;display:flex;justify-content:center}
  .card{max-width:420px;width:100%;background:#1c1c1c;border:1px solid #333;border-radius:12px;padding:1.5rem}
  h1{font-size:1.05rem;margin:0 0 1rem}
@@ -59,7 +59,16 @@ static const char UPDATE_PAGE[] PROGMEM = R"HTML(
  <progress id="p" value="0" max="100" hidden></progress></form>
  <p class="muted" id="s">Seleziona il .bin generato da Arduino IDE:
  <br>Sketch &gt; Export Compiled Binary, poi prendi il file <code>*.ino.bin</code>.
- <br><br><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
+ </p>
+ <h1 style="margin-top:1.6rem">Aggiornamento automatico</h1>
+ <div id="ag" class="muted" style="font-size:.88rem;color:#ccc">lettura&hellip;</div>
+ <label class="muted" style="display:block;margin-top:.8rem">Cosa fa quando esce una versione nuova
+  <select id="modo" style="width:100%;padding:.55rem;margin-top:.3rem;background:#111;color:#eee;border:1px solid #444;border-radius:8px">
+   <option value="spento">niente (spento)</option><option value="avvisa">solo avvisa</option><option value="notte">installa da solo di notte</option>
+  </select></label>
+ <button id="bc" type="button" style="margin-top:.8rem;background:#333">Controlla adesso</button>
+ <button id="bi" type="button" style="margin-top:.5rem" disabled>Installa adesso</button>
+ <p class="muted"><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
 <script>
 const f=document.getElementById('f'),b=document.getElementById('b'),p=document.getElementById('p'),s=document.getElementById('s');
 f.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(f),x=new XMLHttpRequest();
@@ -68,6 +77,22 @@ f.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(f),x=ne
  x.onload=()=>{s.textContent=(x.status==200)?'OK! La scheda si riavvia...':('Errore: '+x.responseText);};
  x.onerror=()=>{s.textContent='Errore di rete';b.disabled=false;};
  x.send(fd);});
+const A=x=>document.getElementById(x);
+const escA=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function ag(){fetch('/api/aggiorna',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+ let h='Questa scheda: <b>'+escA(d.versione)+'</b> ('+escA(d.variante)+')'+(d.da_verificare?' <b style="color:#e8a33d">da confermare</b>':'')+
+  '<br>'+escA(d.esito)+(d.ultimo_controllo?' <span style="color:#888">&middot; controllato '+escA(d.ultimo_controllo)+'</span>':'');
+ if(d.esito_installazione) h+='<br>Ultima installazione: '+escA(d.esito_installazione);
+ if(d.modo==='notte') h+='<br><span style="color:#888">di notte installa verso le '+d.ora_notte+':00; controlla ogni '+d.ogni_h+' ore</span>';
+ A('ag').innerHTML=h; A('modo').value=d.modo; A('bi').disabled=!d.disponibile||d.da_verificare;
+ A('bi').textContent=d.disponibile?'Installa adesso '+d.disponibile.versione:'Installa adesso';
+}).catch(()=>{A('ag').textContent='stato non leggibile';});}
+function post(u){return fetch(u,{method:'POST'}).then(r=>r.text().then(t=>{if(!r.ok)A('ag').innerHTML='<span style="color:#ef6464">'+escA(t)+'</span>';}));}
+A('modo').onchange=()=>post('/api/aggiorna?modo='+A('modo').value).then(ag);
+A('bc').onclick=()=>{A('ag').textContent='controllo in corso\u2026';post('/api/aggiorna/controlla').then(()=>setTimeout(ag,4000));};
+A('bi').onclick=()=>{if(!confirm('Scaricare e installare? La scheda si riavvia da sola.'))return;
+ post('/api/aggiorna/installa').then(()=>{A('ag').textContent='Scarico e installo: la scheda si riavvia da sola fra circa un minuto.';});};
+ag(); setInterval(ag,10000);
 </script></div></body></html>
 )HTML";
 
