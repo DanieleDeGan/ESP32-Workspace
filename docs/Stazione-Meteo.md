@@ -3193,6 +3193,9 @@ batteria può stare sui ~100 ms.
   latenza dal nodo arrivava sempre «0 = mai»: il valore della richiesta
   precedente stava in RAM e il risveglio lo azzerava. Dalla `v26` è in RTC
   memory, insieme ai contatori delle richieste.
+  **Verificato alle 20:21:43** (nodo a batteria `v26`, primo risveglio dopo
+  la veglia): l'hub legge **3 ms** di latenza vista dal nodo in sonno, 0-1 ms
+  d'attesa propria, nessun timeout su 7 richieste.
 
 **Azzera contatori e dissociati FATTI il 2026-12-12** (hub `v95`, nodo
 `v26`). Due azioni nuove nel byte alto dei flag (`LINK_CFG_AZ_AZZERA`,
