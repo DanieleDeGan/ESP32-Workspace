@@ -1,5 +1,106 @@
 #include "net_ota.h"
 #include "secrets.h"
+#include <WiFi.h>
+#include <EspNowLink.h>    // Link_SetKey(), Link_WifiImpronta()
+#include <Preferences.h>
+
+#ifndef ESPNOW_KEY
+#define ESPNOW_KEY ""
+#endif
+
+// ---------------------------------------------------------------------
+//  Le credenziali in NVS (v27): vedi net_ota.h
+// ---------------------------------------------------------------------
+static const char* NS_RETE = "rete";
+static char s_ssid[LINK_WIFI_SSID_LEN] = "", s_pass[LINK_WIFI_PASS_LEN] = "";
+static char s_ssidP[LINK_WIFI_SSID_LEN] = "", s_passP[LINK_WIFI_PASS_LEN] = "";
+static bool s_curOk  = false;   // le correnti hanno funzionato almeno una volta
+static bool s_usaPrec = false;  // si sta provando / usando la copia precedente
+static uint32_t s_impronta = 0;
+
+static bool hex16(const char* s, uint8_t out[16]) {
+  if (strlen(s) != 32) return false;
+  bool nonZero = false;
+  for (int i = 0; i < 16; i++) {
+    char b[3] = { s[2 * i], s[2 * i + 1], 0 };
+    char* fine = nullptr;
+    const long v = strtol(b, &fine, 16);
+    if (fine != b + 2) return false;
+    out[i] = (uint8_t)v;
+    nonZero |= out[i] != 0;
+  }
+  return nonZero;   // tutti zeri e' il segnaposto di secrets.h.example
+}
+
+void wcfg_begin() {
+  Preferences p;
+  if (!p.begin(NS_RETE, false)) {                // NVS guasta: si va coi valori compilati
+    strlcpy(s_ssid, WIFI_SSID, sizeof(s_ssid));
+    strlcpy(s_pass, WIFI_PASSWORD, sizeof(s_pass));
+    return;
+  }
+  // Semina: solo una chiave mai scritta prende il valore compilato.
+  if (!p.isKey("ssid")) { p.putString("ssid", WIFI_SSID); p.putString("pass", WIFI_PASSWORD); p.putBool("cur_ok", true); }
+  String k = p.getString("espnow_k", "");
+  uint8_t key[16];
+  if (!hex16(k.c_str(), key) && hex16(ESPNOW_KEY, key)) { p.putString("espnow_k", ESPNOW_KEY); k = ESPNOW_KEY; }
+  strlcpy(s_ssid,  p.getString("ssid", "").c_str(),   sizeof(s_ssid));
+  strlcpy(s_pass,  p.getString("pass", "").c_str(),   sizeof(s_pass));
+  strlcpy(s_ssidP, p.getString("ssid_p", "").c_str(), sizeof(s_ssidP));
+  strlcpy(s_passP, p.getString("pass_p", "").c_str(), sizeof(s_passP));
+  s_curOk = p.getBool("cur_ok", false);
+  p.end();
+  if (hex16(k.c_str(), key)) Link_SetKey(key);
+  memset(key, 0, sizeof(key));
+  s_impronta = Link_WifiImpronta(s_ssid, s_pass);
+}
+
+const char* wcfg_ssid()     { return s_usaPrec ? s_ssidP : s_ssid; }
+bool        wcfg_ha_prec()  { return s_ssidP[0] != '\0'; }
+uint32_t    wcfg_impronta() { return s_impronta; }
+bool        wcfg_usa_prec() { return s_usaPrec; }
+
+bool wcfg_nuove(const char* ssid, const char* pass) {
+  if (!ssid || !ssid[0] || (strcmp(ssid, s_ssid) == 0 && strcmp(pass, s_pass) == 0)) return false;
+  Preferences p;
+  if (!p.begin(NS_RETE, false)) return false;
+  if (s_curOk) {
+    strlcpy(s_ssidP, s_ssid, sizeof(s_ssidP));
+    strlcpy(s_passP, s_pass, sizeof(s_passP));
+    p.putString("ssid_p", s_ssidP);
+    p.putString("pass_p", s_passP);
+  }
+  strlcpy(s_ssid, ssid, sizeof(s_ssid));
+  strlcpy(s_pass, pass, sizeof(s_pass));
+  p.putString("ssid", s_ssid);
+  p.putString("pass", s_pass);
+  p.putBool("cur_ok", false);
+  p.end();
+  s_curOk = false;
+  s_impronta = Link_WifiImpronta(s_ssid, s_pass);
+  return true;
+}
+
+bool wcfg_prova_sporca() {
+  if (!s_curOk || s_usaPrec) return false;
+  char ssid[LINK_WIFI_SSID_LEN];
+  strlcpy(ssid, s_ssid, sizeof(ssid));
+  return wcfg_nuove(ssid, "prova-wifi-sbagliata");
+}
+
+// Le correnti hanno funzionato: si annota una volta sola (NVS solo se cambia).
+static void wcfgCorrentiOk() {
+  if (s_usaPrec || s_curOk) return;
+  s_curOk = true;
+  Preferences p;
+  if (p.begin(NS_RETE, false)) { p.putBool("cur_ok", true); p.end(); }
+}
+
+static void wifiBegin(bool prec) {
+  s_usaPrec = prec && wcfg_ha_prec();
+  if (s_usaPrec) WiFi.begin(s_ssidP, s_passP);
+  else           WiFi.begin(s_ssid, s_pass);
+}
 
 #include <WiFi.h>
 #include <ESPmDNS.h>
@@ -158,14 +259,26 @@ static void wifiConnectBlocking(uint32_t timeoutMs) {
   WiFi.setTxPower(WIFI_POWER_11dBm);
   WiFi.setHostname(OTA_HOSTNAME);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.printf("[WiFi] Connessione a \"%s\"", WIFI_SSID);
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) {
-    delay(250);
-    Serial.print('.');
+  // Prima le credenziali correnti; se non vanno e ci sono le precedenti, un
+  // secondo giro con quelle (v27): un errore nelle credenziali mandate
+  // dall'hub non deve chiudere fuori il nodo.
+  for (int giro = 0; giro < 2; giro++) {
+    if (giro == 1) {
+      if (!wcfg_ha_prec()) break;
+      WiFi.disconnect();
+      delay(100);
+    }
+    wifiBegin(giro == 1);
+    Serial.printf("[WiFi] Connessione a \"%s\"%s", wcfg_ssid(), s_usaPrec ? " (credenziali precedenti)" : "");
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) {
+      delay(250);
+      Serial.print('.');
+    }
+    Serial.println();
+    if (WiFi.status() == WL_CONNECTED) break;
   }
-  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) wcfgCorrentiOk();
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("[WiFi] Connesso. IP: %s  RSSI: %d dBm  canale: %u\n",
                   WiFi.localIP().toString().c_str(), (int)WiFi.RSSI(), (unsigned)WiFi.channel());
@@ -220,6 +333,7 @@ static void wifiWatchdog() {
       if (down > s_wifiDownMaxMs) s_wifiDownMaxMs = down;
       s_wasConnected = true;
       Serial.printf("[WiFi] Riconnesso dopo %lu s.\n", (unsigned long)(down / 1000));
+      wcfgCorrentiOk();
     }
     s_lastConnectedMs = now;
     return;
@@ -252,7 +366,9 @@ static void wifiWatchdog() {
     WiFi.setSleep(false);                      // vedi nota AUTH_EXPIRE in wifiConnectBlocking()
     WiFi.setTxPower(WIFI_POWER_11dBm);         // idem: da riapplicare, non e' persistente
     WiFi.setHostname(OTA_HOSTNAME);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    // A ogni re-init si alternano correnti e precedenti (se ci sono): cosi'
+    // credenziali nuove sbagliate costano al piu' un giro del watchdog.
+    wifiBegin(!s_usaPrec);
     s_wifiReinit++;                            // hub_link rifara' ESP-NOW
   } else {
     Serial.println("[WiFi] Non connesso, ritento...");

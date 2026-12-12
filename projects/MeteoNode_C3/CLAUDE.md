@@ -339,6 +339,31 @@ La richiesta porta i valori in vigore (contratto in `EspNowLink.h`).
   in RAM la latenza della richiesta precedente si perdeva a ogni risveglio e
   il nodo a batteria mandava sempre «0 = mai».
 
+## Le credenziali del WiFi in NVS, e dall'hub (da `v27`, 2026-12-12)
+
+**Il nodo non legge più `WIFI_SSID`/`WIFI_PASSWORD` direttamente**: stanno in
+NVS (namespace `rete`: `ssid`, `pass`, `ssid_p`, `pass_p`, `cur_ok`,
+`espnow_k`), seminate da `secrets.h` solo al primo avvio — poi vince la NVS,
+quindi **cambiare `secrets.h` e ricaricare non cambia la rete di un nodo che
+le ha già**. Le funzioni `wcfg_*` stanno in `net_ota.cpp`, e `wcfg_begin()` va
+chiamata in `setup()` **prima** di scegliere fra risveglio e boot normale: il
+risveglio ne ha bisogno per l'impronta.
+- **Le riceve dall'hub**: la richiesta di configurazione porta l'impronta
+  (`Link_CfgReqSetExt`, insieme al numero di versione da `FW_VERSION`), e se
+  è diversa da quella dell'hub arriva `LINK_MSG_WIFI` prima della risposta.
+  `configCredenziali()` le salva (`wcfg_nuove`) **senza provarle**: il nodo a
+  batteria non accende il WiFi nel ciclo normale.
+- **La riserva**: la connessione prova le correnti, poi le precedenti; il
+  watchdog WiFi le alterna a ogni re-init. Le correnti diventano precedenti
+  solo se hanno funzionato (`cur_ok`).
+- **`ESPNOW_KEY` in `secrets.h`** (32 cifre esadecimali) deve essere la stessa
+  dell'hub; tutti zeri vuol dire nessuna chiave.
+- **Prova**: `/api/comando?c=prova-wifi` rende sbagliata la password corrente
+  in NVS tenendo la buona come riserva, senza riconnettere: alla richiesta
+  successiva l'hub deve rimandare quelle vere. In `/api/stato`: `wifi_ssid`,
+  `wifi_impronta`, `wifi_prec`, `wifi_usa_prec` (mai la password).
+  **Provato sul nodo a muro il 2026-12-12**, vedi la Fase 7.
+
 **Dove scrivere la logica**: nel `.ino` (misura, previsione, ciclo di sonno).
 `forecast.h`, `hub_link.*`, `rtc_time.*`, `net_ota.*`, `web_ui.*` sono
 boilerplate per compito.

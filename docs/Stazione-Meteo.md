@@ -3235,6 +3235,48 @@ batteria può stare sui ~100 ms.
   entro un contatto, qui risulta applicata quando lo conferma, al contatto
   dopo (fino al doppio).
 
+**Le credenziali del WiFi FATTE il 2026-12-12** (hub `v96`, nodo `v27`,
+`EspNowLink` con `link_wifi.cpp`). Tre scostamenti dall'«Aggiunta» qui sopra,
+decisi con l'utente prima di scrivere:
+- **La chiave sta in NVS, seminata da `ESPNOW_KEY` di `secrets.h`** e non solo
+  nel firmware: l'hub si aggiorna da solo con binari pubblicati senza
+  `secrets.h`, e una chiave solo compilata sparirebbe al primo aggiornamento.
+  Come le credenziali dell'hub dalla `v84`, ma con una differenza: una chiave
+  vuota non è una scelta, quindi si semina anche sopra un valore vuoto; tutti
+  zeri (il segnaposto degli `example`) è rifiutata.
+- **Un'impronta e non una revisione**: 4 byte di HMAC-SHA256(chiave, ssid 0x00
+  password). Un contatore partirebbe da 0 su entrambi i lati anche con
+  credenziali diverse; l'impronta funziona da subito con quelle seminate, e
+  senza chiave non permette di provare password.
+- **L'impronta viaggia nel `name` della richiesta**, inutile lì (l'hub
+  riconosce il nodo dal MAC), insieme al numero di versione del firmware
+  (`name[4]`, per la voce 48). Il bit `LINK_CFG_SA_WIFI` dice all'hub di
+  leggerlo; per lo stesso motivo una `CONFIG_REQ` non aggiorna più il nome del
+  peer sull'hub, e `Link_Node_RequestConfig()` non sovrascrive `name` quando
+  il bit c'è.
+Il resto come progettato: messaggio proprio (`LINK_MSG_WIFI`, 129 byte,
+AES-128-GCM, nonce casuale, AAD = intestazione), scartato per lunghezza dai
+firmware vecchi; il task dell'auto-risposta lo manda **prima** del COMMAND,
+così quando il nodo ha la risposta le credenziali sono già arrivate; l'hub
+distribuisce **solo quelle con cui è collegato**, mai quelle in prova dal
+portale. Sul nodo stanno in NVS (namespace `rete`) con la copia precedente:
+la connessione prova le correnti e poi le precedenti, il watchdog WiFi le
+alterna a ogni re-init, e le correnti diventano «precedenti» solo se hanno
+funzionato almeno una volta — due invii di fila non buttano via le ultime
+buone.
+- **Provato sul nodo a muro**: alla prima richiesta della `v27` già
+  `allineate` (stessa impronta, niente inviato). Poi `prova-wifi` (credenziali
+  correnti rese sbagliate in NVS, nodo ancora collegato) alle 21:11:56: alla
+  richiesta delle 21:16:44 l'hub ha visto `da_mandare` e nello stesso istante
+  il nodo è tornato all'impronta giusta; alle 21:21:46 `allineate`. Zero
+  cadute WiFi, zero timeout. La richiesta con le credenziali ha impiegato
+  **10 ms** contro i 4 soliti: dentro i 30 del timeout in sonno.
+- **Per l'impianto da regalare**: la chiave deve essere la **stessa** nel
+  `secrets.h` dell'hub e di ogni nodo che gli si associa, al primo
+  caricamento via USB. Un nodo con un'altra chiave riceve il messaggio, il tag
+  non torna, e lo scarta: resta con le sue credenziali, e l'hub lo mostra
+  `da_mandare` per sempre — il segnale da riconoscere.
+
 **`riavvia` provato la sera stessa sul nodo a batteria**: accodato alle
 20:10:27, il nodo l'ha ricevuto al risveglio, si è riavviato con WiFi e OTA,
 e alle 20:11:56 girava la `v26` caricata dal PC — **niente più power-cycle**
@@ -3256,8 +3298,9 @@ in LAN**) e una nuova (la firma la verifica **il nodo**):
 Niente HTTPS sul nodo (il DOIT è all'89 % della flash), niente fiducia nella
 LAN, niente password OTA dei nodi sull'hub. Da decidere come il nodo trova
 l'hub (mDNS o IP in una risposta) e da verificare il rollback sul C3. Viene
-**dopo** le credenziali WiFi via ESP-NOW, senza le quali un nodo che cambia
-rete non scarica niente.
+**dopo** le credenziali WiFi via ESP-NOW — fatte la sera stessa, hub `v96` e
+nodo `v27` — senza le quali un nodo che cambia rete non scarica niente. Il
+numero di versione del nodo viaggia già nella richiesta (`name[4]`).
 
 **Le regole del progetto di agosto che restano**, più due nuove:
 

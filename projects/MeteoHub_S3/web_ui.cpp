@@ -1153,8 +1153,40 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
  .giorni a{margin-right:.7rem;white-space:nowrap}
  a{color:#3987e5}
  code{color:#9aa}
+ button.imp{background:#1f3324;border:1px solid #2e5538;color:#7fd08f;font-size:.75rem;padding:.35rem .6rem;margin:.6rem .5rem 0 0}
+ dialog{background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:12px;padding:1rem;max-width:440px;width:calc(100% - 2rem)}
+ dialog::backdrop{background:rgba(0,0,0,.6)}
+ dialog h3{margin-bottom:.4rem}
+ dialog label{display:block;font-size:.82rem;color:#aaa;margin:.8rem 0 .3rem}
+ dialog select{width:100%;padding:.45rem;border-radius:6px;border:1px solid #444;background:#161616;color:#eee}
+ dialog .ck{display:flex;gap:.5rem;align-items:center;margin-top:.7rem;font-size:.9rem;color:#eee}
+ dialog .stato{background:#161616;border-radius:8px;padding:.6rem .7rem;font-size:.85rem;line-height:1.5}
+ dialog .bott{display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem}
+ [hidden]{display:none!important}
 </style></head><body><div class="wrap">
 <h1>MeteoHub-S3 &mdash; nodi della stazione</h1>
+<!-- Le impostazioni di un nodo (v96): fuori da #lista, che si ridisegna ogni
+     2 s e porterebbe via la finestra mentre la si compila. -->
+<dialog id="dimp">
+ <h3 id="imptit">Impostazioni</h3>
+ <div class="stato" id="impst">lettura...</div>
+ <label for="impint">Ogni quanto misura</label>
+ <select id="impint"><option value="60">ogni minuto</option><option value="120">ogni 2 minuti</option>
+  <option value="300">ogni 5 minuti</option><option value="600">ogni 10 minuti</option>
+  <option value="900">ogni 15 minuti</option><option value="1800">ogni 30 minuti</option>
+  <option value="3600">ogni ora</option></select>
+ <div class="ck"><input type="checkbox" id="impson"><span>Deep sleep fra una misura e l'altra</span></div>
+ <p class="muted">Spento, il nodo resta acceso col WiFi: raggiungibile e aggiornabile, ma a batteria dura poco.</p>
+ <div id="impsolson"><label for="impogni">Mentre dorme, chiede le novit&agrave; all'hub</label><select id="impogni"></select>
+  <p class="muted">&Egrave; anche il ritardo massimo con cui arriva un cambio.</p></div>
+ <div id="impsolbat"><label for="impsog">Se lasciato sveglio, torna a dormire sotto</label>
+  <select id="impsog"><option value="0">mai</option><option value="3500">3,50 V</option><option value="3600">3,60 V</option>
+   <option value="3700">3,70 V</option><option value="3800">3,80 V</option></select></div>
+ <div class="ck"><input type="checkbox" id="impazz"><span>Azzera i contatori del nodo</span></div>
+ <div class="ck"><input type="checkbox" id="imprav"><span>Riavvia il nodo (a batteria: 5 minuti raggiungibile in WiFi)</span></div>
+ <p class="muted warn" id="impavv"></p>
+ <div class="bott"><button class="off" id="impchiudi">Chiudi</button><button id="impsalva">Salva</button></div>
+</dialog>
 <div class="card">
  <h3><span class="dot" id="hd"></span> <span id="hnome">hub</span></h3>
  <p class="muted" id="hinfo">lettura dello stato...</p>
@@ -1243,6 +1275,7 @@ function render(d){
    &middot; batteria: ${n.batteria_mv?(n.batteria_mv/1000).toFixed(2)+' V':'non misurata'}</p>
   <p class="muted">pacchetti ${n.pacchetti} &middot; persi ${n.persi} &middot; riavvii ${n.riavvii}
    &middot; seq ${n.seq} &middot; <code>${n.mac}</code></p>
+  ${n.config?`<button class="imp" data-imp="${esc(n.nome)}">Impostazioni</button>`:''}
   <button class="reg" data-nodo="${esc(n.nome)}" data-box="g-${n.mac.replace(/:/g,'')}">Registri su SD</button>
   <button class="dim" data-mac="${n.mac}">Dimentica questo nodo</button>
   <div class="giorni" id="g-${n.mac.replace(/:/g,'')}"></div>
@@ -1255,7 +1288,83 @@ function render(d){
  // I pulsanti si ricreano ad ogni render, quindi il gestore si riaggancia qui
  // invece di una volta sola all'avvio.
  document.querySelectorAll('button.dim').forEach(b=>b.onclick=()=>dimentica(b.dataset.mac));
+ document.querySelectorAll('button.imp').forEach(b=>b.onclick=()=>impApri(b.dataset.imp));
+ NODI=d.nodi;
 }
+// ---------------------------------------------------------------------
+// Impostazioni di un nodo (/api/nodi/config, v94-v96). L'hub le tiene, il
+// nodo le riceve alla sua prossima richiesta e le conferma a quella dopo:
+// "in attesa" dura fino a due contatti. La stessa finestra di casa.html,
+// nello stile di questa pagina.
+// ---------------------------------------------------------------------
+let NODI=[], IMP=null, impT=null;
+const WIFI_TESTO={allineate:'credenziali WiFi allineate con l\u2019hub',
+ da_mandare:'credenziali WiFi da mandare: arrivano alla prossima richiesta (se resta cos\u00ec, il nodo ha un\u2019altra chiave)',
+ non_supportato:'il firmware del nodo non riceve le credenziali WiFi',
+ hub_senza_chiave_o_rete:'l\u2019hub non ha la chiave ESP-NOW o non \u00e8 collegato'};
+function impStato(c){
+ if(!c.noto)return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio).';
+ let r=c.in_attesa
+  ?'<b class="warn">In attesa</b>: il nodo le ricever\u00e0 entro circa '+dur(c.arriva_entro_s)
+   +' e qui risulteranno applicate quando conferma (al massimo dopo '+dur(2*c.arriva_entro_s)+').'
+  :'Applicate dal nodo'+(c.ultima_richiesta?', ultimo contatto '+esc(c.ultima_richiesta.slice(11,16)):'')+'.';
+ const az=[c.riavvia?'riavvio':'',c.azzera?'azzeramento':'',c.dissocia?'dissociazione':''].filter(x=>x);
+ if(az.length)r+='<br>In coda: '+az.join(', ')+'.';
+ if(c.wifi)r+='<br>'+(WIFI_TESTO[c.wifi]||esc(c.wifi))+'.';
+ if(c.fw)r+='<br>Firmware del nodo: v'+c.fw+', revisione '+c.rev+'.';
+ return r;
+}
+function impOgni(sel){
+ const s=+E('impint').value||300;
+ E('impogni').innerHTML=[1,2,3,6,12,24].map(n=>'<option value="'+n+'">'+(n===1?'a ogni misura':'ogni '+dur(n*s))+'</option>').join('');
+ E('impogni').value=sel||1;
+}
+function impVis(){
+ E('impsolson').hidden=!E('impson').checked;
+ const n=NODI.find(x=>IMP&&x.nome===IMP.nodo);
+ E('impsolbat').hidden=!(n&&n.batteria_mv);
+ const entro=E('impson').checked?(+E('impogni').value)*(+E('impint').value):+E('impint').value;
+ E('impavv').textContent=entro>=1800?'Con queste impostazioni un cambio successivo pu\u00f2 metterci fino a '+dur(entro)+' ad arrivare.':'';
+}
+function impCampi(c){
+ IMP=c;
+ E('impst').innerHTML=impStato(c);
+ E('impsalva').disabled=!c.noto;
+ if(!c.noto)return;
+ const sel=(id,v,t)=>{const s=E(id);if(![...s.options].some(o=>+o.value===v))s.insertAdjacentHTML('beforeend','<option value="'+v+'">'+t+'</option>');s.value=v;};
+ sel('impint',c.intervallo_s,'ogni '+dur(c.intervallo_s));
+ sel('impsog',c.soglia_mv,(c.soglia_mv/1000).toFixed(2).replace('.',',')+' V');
+ E('impson').checked=c.sonno;
+ impOgni(c.ogni);
+ E('impazz').checked=false;E('imprav').checked=false;
+ impVis();
+}
+function impLeggi(nome,soloStato){
+ return fetch('/api/nodi/config?nodo='+encodeURIComponent(nome)).then(r=>r.ok?r.json():r.text().then(t=>{throw new Error(t);}))
+  .then(c=>{if(soloStato&&IMP&&IMP.nodo===c.nodo){IMP=c;E('impst').innerHTML=impStato(c);}else impCampi(c);})
+  .catch(e=>{E('impst').innerHTML='<span class="warn">'+esc(e.message)+'</span>';});
+}
+function impApri(nome){
+ IMP=null;E('imptit').textContent='Impostazioni di '+nome;E('impst').textContent='lettura...';E('impavv').textContent='';
+ E('dimp').showModal();impLeggi(nome,false);
+ clearInterval(impT);impT=setInterval(()=>{if(E('dimp').open)impLeggi(nome,true);else clearInterval(impT);},10000);
+}
+E('impint').onchange=()=>{impOgni(+E('impogni').value);impVis();};
+E('impogni').onchange=impVis;E('impson').onchange=impVis;
+E('impchiudi').onclick=()=>E('dimp').close();
+E('impsalva').onclick=()=>{
+ if(!IMP)return;
+ const q=new URLSearchParams({nodo:IMP.nodo,intervallo:E('impint').value,ogni:E('impogni').value,
+  sonno:E('impson').checked?1:0,soglia_mv:E('impsog').value});
+ if(E('impazz').checked)q.set('azzera','1');
+ if(E('imprav').checked)q.set('riavvia','1');
+ E('impsalva').disabled=true;E('impst').textContent='salvo...';
+ fetch('/api/nodi/config?'+q,{method:'POST'})
+  .then(r=>r.ok?r.json():r.text().then(t=>{throw new Error(t);}))
+  .then(impCampi)
+  .catch(e=>{E('impst').innerHTML='<span class="warn">'+esc(e.message)+'</span>';})
+  .finally(()=>{E('impsalva').disabled=!(IMP&&IMP.noto);});
+};
 function registri(nodo, box){
  box.textContent='lettura della card...';
  fetch('/api/nodi/giorni?nodo='+encodeURIComponent(nodo)).then(r=>r.json()).then(g=>{

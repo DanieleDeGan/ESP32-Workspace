@@ -99,6 +99,10 @@
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v27 2026-12-12  le credenziali del WiFi stanno in NVS (seminate da
+//                   secrets.h, con la copia precedente come riserva) e
+//                   l'hub le puo' mandare via ESP-NOW, cifrate: la
+//                   richiesta porta l'impronta di quelle che il nodo ha
 //   v26 2026-12-12  due azioni nuove dall'hub: AZZERA i contatori
 //                   diagnostici (risvegli, consegne, scansioni, letture,
 //                   richieste), e DISSOCIATI: conferma all'hub, dimentica
@@ -208,7 +212,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v26";
+static const char FW_VERSION[] = "v27";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -1179,6 +1183,7 @@ static void configChiedi() {
   configStato(stato);
   link_message_t risposta = {};
   const int esito = hub_chiedi_config(&stato, &risposta, timeout);
+  configCredenziali();   // arrivano PRIMA della risposta, se arrivano
   if (esito == 1) {
     s_rtcCfgPasso = 1;
     // Solo una revisione PIU' ALTA: "niente" ha la stessa, e una risposta
@@ -1197,6 +1202,23 @@ static void configStato(link_message_t& stato) {
   stato.value[0]   = (float)s_intervalloS;
   stato.value[1]   = (float)s_cfgOgni;
   stato.battery_mv = (s_sleepOn ? LINK_CFG_SONNO : 0) | LINK_CFG_SA_DISSOCIARSI;
+  // v27: l'impronta delle credenziali WiFi e il numero di versione, nel name
+  // della richiesta (contratto in EspNowLink.h). Accende LINK_CFG_SA_WIFI.
+  Link_CfgReqSetExt(&stato, wcfg_impronta(), (uint8_t)atoi(FW_VERSION + 1));
+}
+
+// Credenziali arrivate dall'hub insieme alla risposta (v27): il tag GCM e'
+// gia' verificato. Si salvano e basta: il nodo a batteria le usera' alla
+// prossima veglia con WiFi, quello sveglio alla prossima riconnessione --
+// provarle subito costerebbe una connessione a ogni cambio, e se fossero
+// sbagliate restano le precedenti (net_ota.cpp).
+static void configCredenziali() {
+  char ssid[LINK_WIFI_SSID_LEN], pass[LINK_WIFI_PASS_LEN];
+  if (!Link_Node_TakeWifi(ssid, pass)) return;
+  const bool nuove = wcfg_nuove(ssid, pass);
+  memset(pass, 0, sizeof(pass));
+  Serial.printf("[config] credenziali WiFi dall'hub: rete \"%s\"%s\n", ssid,
+                nuove ? ", salvate" : ", uguali a quelle che ho");
 }
 
 // Azzera i contatori diagnostici, chiesto dall'hub (v26). Non tocca niente
@@ -2027,6 +2049,9 @@ void setup() {
   // Al risveglio non si paga nemmeno l'attesa del monitor qui sotto - tre
   // secondi sono piu' di quanto duri tutto il ciclo di un risveglio.
   bootDiagBegin();
+  // Le credenziali (v27) prima di scegliere la strada: anche il risveglio ne
+  // ha bisogno, per l'impronta nella richiesta di configurazione.
+  wcfg_begin();
   if (s_resetReason == ESP_RST_DEEPSLEEP && s_rtcMagic == RTC_MAGIC) {
     // Il ciclo di risveglio dura 0,68 s misurati, e nel caso peggiore ~9 s
     // (4 s di pairing + 2,6 s di ricerca del canale + misura e invio).

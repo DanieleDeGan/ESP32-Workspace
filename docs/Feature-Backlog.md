@@ -131,7 +131,9 @@ meno di una finestra di veglia, una volta per versione.
   sul C3 da verificare con una versione guasta apposta;
 - **flash del DOIT** (89 %): la verifica ECDSA e il client HTTP devono starci;
 - **prerequisito**: le credenziali WiFi dall'hub (voce 11, `LINK_MSG_WIFI`),
-  o un nodo che cambia rete non scarica niente.
+  o un nodo che cambia rete non scarica niente — **fatte il 2026-12-12** (hub
+  `v96`, nodo `v27`), e il numero di versione del nodo viaggia già nella
+  richiesta (`name[4]`).
 **Costo**: medio-alto — manifest e `pubblica.py`, hub (download e file sulla
 SD), nodo (download, verifica, conferma), un bit di versione nella richiesta.
 
@@ -734,8 +736,9 @@ muro `v24`): l'hub tiene la configurazione per nodo, il nodo la chiede e la
 applica — intervallo, N, sonno, soglia di batteria, riavvia; dalla sera
 stessa (hub `v95`, nodo `v26`) anche **azzera contatori** e **dissociati**.
 Provati sul nodo a muro; in sonno provata la richiesta sul nodo a batteria
-(`v25`); dissociati provato sul nodo a muro. Mancano nome, altitudine per nodo e
-credenziali WiFi; poi l'aggiornamento dei nodi dal manifest (voce 48). Progetto e diario in
+(`v25`); dissociati provato sul nodo a muro. **Credenziali WiFi fatte**
+(hub `v96`, nodo `v27`): cifrate, provate sul nodo a muro. Mancano nome e
+altitudine per nodo; poi l'aggiornamento dei nodi dal manifest (voce 48). Progetto e diario in
 `docs/Stazione-Meteo.md`, Fase 7.
 **Il meccanismo**: niente finestra fissa. Ogni N risvegli il nodo, dopo il DATA,
 manda una **richiesta** (`LINK_MSG_CONFIG_REQ`, tipo nuovo, struct invariata);

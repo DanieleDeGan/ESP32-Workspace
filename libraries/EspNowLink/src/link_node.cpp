@@ -215,8 +215,12 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
     req->protocol_version = LINK_PROTOCOL_VERSION;
     req->msg_type = LINK_MSG_CONFIG_REQ;
     req->node_type = g_link_self_type;
-    strncpy(req->name, g_link_self_name, LINK_NAME_LEN - 1);
-    req->name[LINK_NAME_LEN - 1] = '\0';
+    // Il nome si mette solo se il chiamante non ha messo l'estensione delle
+    // credenziali (LINK_CFG_SA_WIFI, vedi EspNowLink.h): li' name e' suo.
+    if (!(req->battery_mv & LINK_CFG_SA_WIFI)) {
+        strncpy(req->name, g_link_self_name, LINK_NAME_LEN - 1);
+        req->name[LINK_NAME_LEN - 1] = '\0';
+    }
     // Il seq lo mette il chiamante (la revisione applicata) e s_seq non si
     // tocca: vedi EspNowLink.h.
 

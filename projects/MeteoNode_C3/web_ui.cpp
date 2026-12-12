@@ -535,6 +535,12 @@ static void handleStato() {
   j += F(",\"config_latenza_ms\":"); j += s.cfg_latenza_ms;
   j += F(",\"config_latenza_max_ms\":"); j += s.cfg_latenza_max;
   j += F(",\"config_rev\":"); j += s.cfg_rev;
+  // Le credenziali (v27): la rete, l'impronta e se c'e' la riserva. Mai la password.
+  { char imp[9]; snprintf(imp, sizeof(imp), "%08lx", (unsigned long)wcfg_impronta());
+    j += F(",\"wifi_ssid\":\""); j += wcfg_ssid(); j += '"';
+    j += F(",\"wifi_impronta\":\""); j += imp; j += '"';
+    j += F(",\"wifi_prec\":"); j += wcfg_ha_prec() ? "true" : "false";
+    j += F(",\"wifi_usa_prec\":"); j += wcfg_usa_prec() ? "true" : "false"; }
   j += F(",\"config_ogni\":"); j += s.cfg_ogni;
   j += F(",\"config_soglia_mv\":"); j += s.cfg_soglia_mv;
   j += F(",\"hello_ok\":");     j += s.hello_ok;
@@ -688,6 +694,15 @@ static void handleComando() {
                              "un secondo \"canale dei peer\" torna a 0 e il nodo resta "
                              "associato. Il WiFi non e' stato toccato.")
                          : F("non riuscito: ESP-NOW non e' attivo."));
+  } else if (c == "prova-wifi") {
+    const bool ok = wcfg_prova_sporca();
+    net_server().send(ok ? 200 : 409, F("text/plain; charset=utf-8"),
+                      ok ? F("credenziali correnti rese sbagliate in NVS, quelle buone tenute "
+                             "come riserva. Il nodo resta collegato. Alla prossima richiesta "
+                             "l'hub deve rimandare quelle vere: wifi_impronta torna uguale a "
+                             "quella dell'hub e /api/nodi/config dell'hub dice \"allineate\".")
+                         : F("non eseguita: le credenziali correnti non hanno ancora "
+                             "funzionato, non ci sarebbe una riserva buona."));
   } else if (c == "prova-autoripara") {
     const bool ok = app_cmd_prova_autoripara();
     net_server().send(ok ? 200 : 409, F("text/plain; charset=utf-8"),

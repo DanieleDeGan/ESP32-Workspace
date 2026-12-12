@@ -107,6 +107,14 @@ void LinkPeer::onSent(bool success)
 
 void LinkPeer::onReceive(const uint8_t *data, size_t len, bool broadcast)
 {
+    // Le credenziali del WiFi hanno una struct loro: si riconoscono da tipo
+    // E lunghezza, e solo un nodo le accetta (dal suo hub: questo peer).
+    // Nel callback solo la copia; la decifra il loop() (Link_Node_TakeWifi).
+    if (len == sizeof(link_wifi_msg_t) && data != nullptr &&
+        data[0] == LINK_PROTOCOL_VERSION && data[1] == LINK_MSG_WIFI) {
+        if (g_link_self_type != LINK_NODE_HUB) link_node_on_wifi(data, (int)len);
+        return;
+    }
     link_message_t msg;
     if (!link_parse_message(data, (int)len, &msg)) {
         return;   // scarta traffico non nostro (altro protocollo/versione sullo stesso canale)
@@ -138,9 +146,14 @@ void LinkPeer::onReceive(const uint8_t *data, size_t len, bool broadcast)
     //
     // Il tipo conta anche di piu' del nome: la UI ci sceglie le unita' di
     // misura, quindi un tipo vecchio significa numeri etichettati male.
-    nodeType = (link_node_type_t)msg.node_type;
-    strncpy(name, msg.name, LINK_NAME_LEN - 1);
-    name[LINK_NAME_LEN - 1] = '\0';
+    //
+    // Tranne che dalla CONFIG_REQ: da quando porta le credenziali (2026-12-12)
+    // nel suo name c'e' un'impronta, non un nome (vedi EspNowLink.h).
+    if (msg.msg_type != LINK_MSG_CONFIG_REQ) {
+        nodeType = (link_node_type_t)msg.node_type;
+        strncpy(name, msg.name, LINK_NAME_LEN - 1);
+        name[LINK_NAME_LEN - 1] = '\0';
+    }
 
     if (msg.msg_type == LINK_MSG_DATA) {
         lastData = msg;
@@ -166,7 +179,7 @@ void LinkPeer::onReceive(const uint8_t *data, size_t len, bool broadcast)
         link_node_on_command(&msg);
     }
     if (msg.msg_type == LINK_MSG_CONFIG_REQ && g_link_self_type == LINK_NODE_HUB) {
-        link_hub_on_config_req(addr(), msg.seq, millis());
+        link_hub_on_config_req(addr(), &msg, millis());
     }
 
     // Fuori dal lock: la callback dell'app e' codice di altri, e la copia che

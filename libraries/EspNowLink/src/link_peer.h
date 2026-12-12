@@ -27,7 +27,10 @@ void link_node_on_command(const link_message_t *msg);
 
 /** Lato hub: una CONFIG_REQ da accodare al task dell'auto-risposta, se attivo.
  *  Gira sul task del driver WiFi: accoda e basta, non blocca. */
-void link_hub_on_config_req(const uint8_t mac[6], uint32_t seq, uint32_t rx_ms);
+void link_hub_on_config_req(const uint8_t mac[6], const link_message_t *req, uint32_t rx_ms);
+// link_wifi.cpp
+void link_node_on_wifi(const uint8_t *data, int len);
+bool link_hub_wifi_if_needed(const uint8_t mac[6], uint16_t flags, uint32_t impronta_nodo);
 
 /** Identita' di questo dispositivo, impostata da Link_Init(), letta da
  *  entrambi i ruoli (usata per timbrare name/node_type sui messaggi in uscita). */

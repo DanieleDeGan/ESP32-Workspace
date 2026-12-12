@@ -24,6 +24,32 @@ typedef void (*ota_progress_cb_t)(int percent, const char* what);
 void net_setOtaProgressCb(ota_progress_cb_t cb);
 
 // Da chiamare una volta in setup(), dopo Serial.
+// --- le credenziali del WiFi in NVS (v27) ------------------------------
+// Prima venivano da secrets.h e basta: un nodo non poteva cambiare rete
+// senza un firmware nuovo. Ora stanno in NVS (namespace "rete"), seminate da
+// secrets.h al primo avvio -- poi vince la NVS -- e l'hub le puo' mandare via
+// ESP-NOW (LINK_MSG_WIFI, cifrato). Le precedenti restano: se con le nuove
+// la connessione non va, si riprova con quelle. La chiave AES (ESPNOW_KEY,
+// la stessa dell'hub) segue la stessa strada.
+//
+// Da chiamare in setup() PRIMA di tutto il resto, anche sulla strada del
+// risveglio: l'impronta serve alla richiesta di configurazione.
+void        wcfg_begin();
+const char* wcfg_ssid();
+bool        wcfg_ha_prec();
+uint32_t    wcfg_impronta();          // 0 = nessuna chiave o nessuna rete
+bool        wcfg_usa_prec();           // collegato (o in prova) con le precedenti
+// Credenziali nuove dall'hub: false se sono uguali a quelle che ha gia'.
+// Le correnti diventano le precedenti SOLO se hanno funzionato almeno una
+// volta, cosi' due invii di fila non buttano via le ultime buone.
+bool        wcfg_nuove(const char* ssid, const char* pass);
+// PROVA (v27, /api/comando?c=prova-wifi): rende sbagliata la password
+// CORRENTE in NVS, con quella buona come riserva. Il nodo resta collegato
+// (non si riconnette); alla prossima richiesta l'impronta non coincide, e
+// l'hub deve rimandare le credenziali vere. false se le correnti non hanno
+// ancora funzionato (non ci sarebbe una riserva buona).
+bool        wcfg_prova_sporca();
+
 void net_begin();
 
 // Da chiamare a ogni giro di loop(): gestisce ArduinoOTA + richieste web.

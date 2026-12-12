@@ -35,6 +35,9 @@ struct NodoCfg {
   time_t   ultimaRichiesta;  // 0 = mai da questo avvio
   bool     saDissociarsi;    // l'ultima richiesta lo dichiarava (RAM: si
                              // reimpara alla prima richiesta dopo un riavvio)
+  bool     saWifi;           // sa ricevere le credenziali (v96)
+  uint32_t wifiImpronta;     // delle credenziali che dichiara di avere
+  uint8_t  fw;               // numero di versione dichiarato (0 = non detto)
 };
 
 // Dopo remote_begin(): rilegge la NVS e rimette le risposte pronte.

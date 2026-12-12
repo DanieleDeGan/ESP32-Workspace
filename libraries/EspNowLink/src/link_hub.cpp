@@ -502,6 +502,8 @@ typedef struct {
     uint8_t  mac[6];
     uint32_t seq;      // la revisione che il nodo dichiara di avere
     uint32_t rx_ms;
+    uint16_t flags;    // battery_mv della richiesta: stato e capacita'
+    uint32_t impronta; // delle credenziali del nodo (se flags ha SA_WIFI)
 } link_req_item_t;
 
 static QueueHandle_t s_req_queue = nullptr;
@@ -514,13 +516,16 @@ static LinkPeer *peer_by_mac_locked(const uint8_t mac[6])
     return nullptr;
 }
 
-void link_hub_on_config_req(const uint8_t mac[6], uint32_t seq, uint32_t rx_ms)
+void link_hub_on_config_req(const uint8_t mac[6], const link_message_t *req, uint32_t rx_ms)
 {
     if (s_req_queue == nullptr) return;   // auto-risposta spenta: ci pensa il loop()
     link_req_item_t it;
     memcpy(it.mac, mac, 6);
-    it.seq = seq;
+    it.seq = req->seq;
     it.rx_ms = rx_ms;
+    it.flags = req->battery_mv;
+    it.impronta = 0;
+    Link_CfgReqGetExt(req, &it.impronta, nullptr);
     xQueueSend(s_req_queue, &it, 0);      // coda piena: la si perde, il nodo richiedera'
 }
 
@@ -543,6 +548,10 @@ static void auto_reply_task(void *)
         }
         portEXIT_CRITICAL(&s_registry_mux);
         if (!noto) continue;   // dimenticato nel frattempo
+
+        // Le credenziali PRIMA della risposta: quando il nodo ha la risposta
+        // in mano, sono gia' arrivate (stesso mittente, invii in sequenza).
+        link_hub_wifi_if_needed(it.mac, it.flags, it.impronta);
 
         r.protocol_version = LINK_PROTOCOL_VERSION;
         r.msg_type = LINK_MSG_COMMAND;
@@ -573,7 +582,9 @@ bool Link_Hub_StartAutoReply(void)
     // consegnare. Lo stack e' piccolo: una copia di 37 byte e una chiamata al
     // driver.
     TaskHandle_t t = nullptr;
-    if (xTaskCreatePinnedToCore(auto_reply_task, "link_reply", 3072, nullptr, 5, &t, 0) != pdPASS) {
+    // 4 kB e non 3 dal 2026-12-12: ci gira anche la cifratura AES-GCM delle
+    // credenziali (contesto mbedtls e messaggio sullo stack).
+    if (xTaskCreatePinnedToCore(auto_reply_task, "link_reply", 4096, nullptr, 5, &t, 0) != pdPASS) {
         vQueueDelete(q);
         return false;
     }

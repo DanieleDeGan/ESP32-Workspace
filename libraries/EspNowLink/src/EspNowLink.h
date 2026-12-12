@@ -78,6 +78,9 @@ typedef enum {
     LINK_MSG_CONFIG_REQ = 4,// nodo -> hub, unicast: "sono sveglio, hai qualcosa per me?"
                             // (in coda all'enum: un hub vecchio lo riceve, non e' ne'
                             //  DATA ne' HELLO, e lo ignora; il nodo va in timeout)
+    LINK_MSG_WIFI = 5,      // hub -> nodo, unicast: credenziali WiFi CIFRATE, in una
+                            // struct sua (link_wifi_msg_t). Un firmware vecchio la
+                            // scarta per lunghezza, che e' giusto: non saprebbe usarla
 } link_msg_type_t;
 
 /**
@@ -103,6 +106,20 @@ typedef struct __attribute__((packed)) {
                                      // (es. DATA temperatura: value[0] = gradi C;
                                      //  COMMAND attuatore: value[0] = 1.0/0.0 on/off)
 } link_message_t;
+
+/* Le credenziali del WiFi (2026-12-12, vedi link_wifi.cpp). 129 byte.
+ * Il testo cifrato e' ssid[33] + password[65]; AES-128-GCM, AAD = i primi
+ * tre byte, nonce casuale per messaggio. */
+#define LINK_WIFI_SSID_LEN 33
+#define LINK_WIFI_PASS_LEN 65
+typedef struct __attribute__((packed)) {
+    uint8_t protocol_version;
+    uint8_t msg_type;              // LINK_MSG_WIFI
+    uint8_t node_type;             // LINK_NODE_HUB
+    uint8_t nonce[12];
+    uint8_t cifrato[LINK_WIFI_SSID_LEN + LINK_WIFI_PASS_LEN];
+    uint8_t tag[16];
+} link_wifi_msg_t;
 
 /**
  * Notifica applicativa opzionale per ogni messaggio valido ricevuto
@@ -366,6 +383,47 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
 #define LINK_CFG_AZ_RIAVVIA    0x0100u   /* azione: riavviati dopo aver applicato */
 #define LINK_CFG_AZ_AZZERA     0x0200u   /* azione: azzera i contatori diagnostici */
 #define LINK_CFG_AZ_DISSOCIATI 0x0400u   /* azione: conferma, dimentica l'hub e riavviati */
+#define LINK_CFG_SA_WIFI       0x0004u   /* capacita' (richiesta): sa ricevere le
+                                            credenziali, e in name c'e' l'estensione */
+
+/* -------------------------------------------------------------------------
+ *  LE CREDENZIALI DEL WIFI (2026-12-12, link_wifi.cpp)
+ * -------------------------------------------------------------------------
+ *  Una chiave AES-128 condivisa da hub e nodi (Link_SetKey: l'app la tiene in
+ *  NVS, seminata da secrets.h). Senza chiave niente si manda e niente si
+ *  accetta.
+ *
+ *  L'ESTENSIONE della CONFIG_REQ: nel campo name, inutile in una richiesta
+ *  (l'hub riconosce il nodo dal MAC), c'e'
+ *    name[0..3] = impronta delle credenziali del nodo (uint32 LE, 0 = nessuna)
+ *    name[4]    = numero di versione del firmware del nodo (0 = non detto)
+ *  e la richiesta porta LINK_CFG_SA_WIFI. Senza quel bit l'hub non legge il
+ *  campo: un nodo vecchio ci mette il suo nome. Per lo stesso motivo una
+ *  CONFIG_REQ non aggiorna il nome del peer sull'hub.
+ *
+ *  L'IMPRONTA: i primi 4 byte di HMAC-SHA256(chiave, ssid 0x00 password).
+ *  Senza chiave non serve a provare password.
+ *
+ *  Il FLUSSO: l'hub dichiara le credenziali che USA (Link_Hub_SetWifi, solo
+ *  quelle con cui e' collegato davvero); a una richiesta con impronta diversa
+ *  il task dell'auto-risposta manda LINK_MSG_WIFI e SUBITO DOPO il COMMAND.
+ *  Quando il nodo ha la risposta, le credenziali sono gia' arrivate:
+ *  Link_Node_TakeWifi() le decifra e verifica il tag. Cosa farne (NVS, copia
+ *  precedente, quando usarle) e' dell'app.
+ */
+void     Link_SetKey(const uint8_t key[16]);     // nullptr = nessuna chiave
+bool     Link_HasKey(void);
+uint32_t Link_WifiImpronta(const char *ssid, const char *pass);   // 0 senza chiave o SSID
+void     Link_CfgReqSetExt(link_message_t *req, uint32_t impronta, uint8_t fw);
+bool     Link_CfgReqGetExt(const link_message_t *req, uint32_t *impronta, uint8_t *fw);
+// Hub: le credenziali da distribuire ("" = nessuna). false se non ci stanno o
+// manca la chiave.
+bool     Link_Hub_SetWifi(const char *ssid, const char *pass);
+uint32_t Link_Hub_WifiImpronta(void);
+// Hub senza auto-risposta: da chiamare prima di rispondere a una richiesta.
+bool     Link_Hub_SendWifiIfNeeded(const uint8_t mac[6], const link_message_t *req);
+// Nodo: true se sono arrivate credenziali valide (tag verificato).
+bool     Link_Node_TakeWifi(char ssid[LINK_WIFI_SSID_LEN], char pass[LINK_WIFI_PASS_LEN]);
 
 /* ---------------------------------------------------------------------- */
 /* Ruolo hub/master                                                        */

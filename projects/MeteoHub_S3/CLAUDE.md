@@ -23,7 +23,7 @@ CDC, deep sleep, OTA, scritture su SD, default NVS) `docs/Trappole-Hardware.md`.
 | `net_ota.h/.cpp` | WiFi + ArduinoOTA + `/update`, variante con `net_server()` condiviso |
 | `web_ui.h/.cpp` | pagine servite dalla scheda, tabella delle rotte e API — gli stessi endpoint di `EnvNode_C3`, più quelli del pannello |
 | `variante.h` | **quale hub si compila**: `HUB_SENZA_PANNELLO` (0 = con e-ink, 1 = solo web UI) e `HUB_PIN_SD_CS` (21 = Sense, 43 = XIAO semplice con modulo SD su D6). Incluso da `.ino`, `web_ui.cpp` e `sd_logger.cpp` |
-| `net_cfg.h/.cpp` | **le credenziali in NVS** (da `v84`, namespace `rete`): WiFi con la copia precedente per la prova, login web, password OTA, nome host. `secrets.h` le **semina** solo al primo avvio, poi vince la NVS |
+| `net_cfg.h/.cpp` | **le credenziali in NVS** (da `v84`, namespace `rete`): WiFi con la copia precedente per la prova, login web, password OTA, nome host. `secrets.h` le **semina** solo al primo avvio, poi vince la NVS. Da `v96` anche la **chiave ESP-NOW** (`espnow_k`, `cfg_espnow_key()`), seminata da `ESPNOW_KEY` anche sopra un valore vuoto |
 | `aggiorna.h/.cpp` | **l'hub si aggiorna da solo** (`v88`): manifest firmato su GitHub Pages, download HTTPS con verifica SHA-256, conferma del firmware nuovo dopo 2 minuti sani (altrimenti il bootloader torna indietro e la versione resta scartata). Rotte `/api/aggiorna*`, interfaccia in fondo a `/update` |
 | `nodi_config.h/.cpp` | **la configurazione dei nodi decisa dall'hub** (`v94`, Fase 7 passi 3-4): revisione, intervallo, N, soglia di batteria, sonno e azioni per nodo, in NVS (`nodicfg`), risposta pronta consegnata al task di `EspNowLink`. Rotte `GET/POST /api/nodi/config` |
 | `aggiorna_chiave.h` | la chiave **pubblica** ECDSA P-256 con cui si verifica il manifest (impronta `60545b61a0efb348`). La privata non entra mai nel repo |
@@ -84,6 +84,23 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   alte. `nodicfg_begin()` va **dopo** `remote_begin()`: le risposte pronte si
   agganciano ai peer del registro. In NVS si scrive solo se il blob cambia, e
   il blob ha una struct sua (`Blob`, con magic) separata da `NodoCfg`.
+- **Le credenziali WiFi ai nodi** (`v96`): `nodicfg_begin()` passa la chiave a
+  `Link_SetKey()`; `nodicfg_loop()` ogni 10 s dichiara alla libreria le
+  credenziali con cui l'hub è **collegato** (`Link_Hub_SetWifi`), mai quelle
+  in prova (`cfg_wifi_in_prova()`). Le manda il task di `EspNowLink`; qui si
+  registra solo l'impronta e la versione dichiarate dal nodo, e
+  `/api/nodi/config` dice `wifi: allineate | da_mandare | non_supportato |
+  hub_senza_chiave_o_rete` e `fw`. `/api/wifi/stato` dice `chiave_espnow`
+  (mai il valore). La chiave deve essere la stessa nel `secrets.h` dei nodi:
+  un nodo che resta `da_mandare` per sempre ha quasi certamente un'altra
+  chiave.
+- **La finestra «Impostazioni» sta nella pagina `/nodi` del firmware** (`v97`,
+  `HUB_PAGE` in `web_ui.cpp`), non solo in `www/casa.html`: la pagina nel
+  firmware c'è su tutti gli hub e si aggiorna con l'OTA. Il pulsante compare
+  sui nodi con `config` non nullo in `/api/nodi`; il `<dialog>` sta **fuori**
+  da `#lista`, che si ridisegna ogni 2 s e porterebbe via la finestra mentre
+  la si compila. Le due copie (questa e quella di `casa.html`) parlano la
+  stessa API: un campo nuovo va aggiunto a entrambe.
 - **Dimentica = dissociazione** (`v95`): `POST /api/nodi/dimentica` per un nodo
   che dichiara `LINK_CFG_SA_DISSOCIARSI` (MeteoNode_C3 `v26`) accoda
   `LINK_CFG_AZ_DISSOCIATI` e risponde 202; il nodo conferma e

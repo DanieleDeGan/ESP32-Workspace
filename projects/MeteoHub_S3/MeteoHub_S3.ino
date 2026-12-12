@@ -207,7 +207,12 @@
 // v95 (2026-12-12) — azioni "azzera contatori" e "dissociati"; il Dimentica
 // di un nodo che sa dissociarsi (v26) accoda l'ordine e lo toglie dal
 // registro solo quando il nodo conferma (nodicfg_loop).
-static const char FW_VERSION[] = "v95";
+// v96 (2026-12-12) — le credenziali WiFi ai nodi via ESP-NOW, cifrate
+// (EspNowLink: LINK_MSG_WIFI). Chiave in NVS seminata da ESPNOW_KEY; si
+// distribuiscono solo quelle con cui l'hub e' collegato.
+// v97 (2026-12-12) — la finestra "Impostazioni" di ogni nodo nella pagina
+// /nodi del firmware: c'e' su tutti gli hub, con e senza pannello.
+static const char FW_VERSION[] = "v97";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

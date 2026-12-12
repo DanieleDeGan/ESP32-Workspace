@@ -613,6 +613,8 @@ static void handleWifiStato() {
   j += ",\"ip\":"; jsonStr(j, WiFi.localIP().toString().c_str());
   j += ",\"rssi\":"; j += net_isConnected() ? WiFi.RSSI() : 0;
   j += ",\"canale\":"; j += WiFi.channel();
+  // La chiave per mandare le credenziali ai nodi (v96): se c'e', mai il valore.
+  { uint8_t k[16]; j += ",\"chiave_espnow\":"; j += cfg_espnow_key(k) ? "true" : "false"; memset(k, 0, 16); }
   j += ",\"host\":"; jsonStr(j, cfg_host());
   // L'utente si', la password mai: non esce dalla scheda per nessun motivo.
   j += ",\"web_user\":"; jsonStr(j, cfg_web_user());

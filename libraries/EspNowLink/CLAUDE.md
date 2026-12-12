@@ -14,6 +14,7 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `src/link_peer.h/.cpp` | `LinkPeer`, il peer sopra `ESP_NOW_Peer` del core: invio affidabile con conferma e ritentativi, coda del WELCOME |
 | `src/link_hub.cpp` | il lato hub: registro dei peer, adozione, WELCOME uno per giro, anello dei MAC sconosciuti |
 | `src/link_node.cpp` | il lato nodo: HELLO, `seq`, ripresa dell'hub dopo il sonno, rinvio dell'ultimo DATA |
+| `src/link_wifi.cpp` | **le credenziali del WiFi** (2026-12-12): chiave, impronta HMAC, cifratura AES-128-GCM di `LINK_MSG_WIFI`, buffer lato nodo, credenziali da distribuire lato hub |
 | `library.properties` | metadati Arduino, **senza** campo `depends`: con `--libraries` conta solo l'`#include` letterale |
 
 ## L'API pubblica
@@ -44,7 +45,11 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `Link_Hub_SendCommandEx(mac, msg, tentativi, timeout)` | COMMAND con tentativi scelti: la risposta a una richiesta va con **uno solo** |
 | `Link_Hub_StartAutoReply()` | **l'unico task della libreria**, solo sull'hub e solo se chiesto: risponde alle `CONFIG_REQ` appena arrivano, senza aspettare il `loop()` |
 | `Link_Hub_SetConfigReply(mac, msg)` / `Link_Hub_AutoReplyStats(mac, …)` | la «risposta pronta» di un nodo (mandata se la revisione è diversa da quella del nodo, sennò «niente») e le statistiche delle risposte date |
-| `LINK_CFG_SONNO`, `LINK_CFG_SA_DISSOCIARSI`, `LINK_CFG_AZ_RIAVVIA` / `_AZZERA` / `_DISSOCIATI` | i flag del **contratto della configurazione** (2026-12-12, commento in `EspNowLink.h`): cosa significa ogni campo di `CONFIG_REQ` e della risposta. La libreria non li interpreta, ma sta qui perché hub e nodi lo leggano uguale |
+| `Link_SetKey(k)` / `Link_WifiImpronta(ssid, pass)` | la chiave AES-128 condivisa (l'app la tiene in NVS) e l'impronta HMAC delle credenziali |
+| `Link_CfgReqSetExt(req, impronta, fw)` / `Link_CfgReqGetExt(…)` | l'**estensione** della `CONFIG_REQ`: impronta e versione nel campo `name`, con `LINK_CFG_SA_WIFI` |
+| `Link_Hub_SetWifi(ssid, pass)` / `Link_Hub_SendWifiIfNeeded(mac, req)` | hub: le credenziali da distribuire; il task dell'auto-risposta le manda da solo, la seconda serve al ripiego dal `loop()` |
+| `Link_Node_TakeWifi(ssid, pass)` | nodo: le credenziali arrivate, decifrate e col tag verificato |
+| `LINK_CFG_SONNO`, `LINK_CFG_SA_DISSOCIARSI`, `LINK_CFG_SA_WIFI`, `LINK_CFG_AZ_RIAVVIA` / `_AZZERA` / `_DISSOCIATI` | i flag del **contratto della configurazione** (2026-12-12, commento in `EspNowLink.h`): cosa significa ogni campo di `CONFIG_REQ` e della risposta. Sta qui perché hub e nodi lo leggano uguale; la libreria interpreta solo `LINK_CFG_SA_WIFI` (dice dove sta l'impronta), gli altri sono dell'app |
 
 
 Libreria per reti di sensori/attuatori: una board fa da **hub** e riceve dati da
@@ -81,6 +86,22 @@ prevede proprio questa eccezione (lavoro che non può aspettare il `loop()`).
   sull'hub **0 ms**, risposta vista dal nodo **3 ms**.
 - Le richieste restano disponibili a `Link_Hub_TakeConfigReq()`, ma con
   l'auto-risposta attiva l'applicazione **non** deve rispondere.
+
+**`LINK_MSG_WIFI` (5), il primo messaggio con una struct sua** (2026-12-12).
+`link_wifi_msg_t`, 129 byte: intestazione, nonce, SSID e password cifrati
+AES-128-GCM, tag. `LinkPeer::onReceive()` lo riconosce da tipo **e**
+lunghezza prima di `link_parse_message()` — che continua a scartare ogni
+lunghezza diversa per tutti gli altri tipi — e solo un nodo lo accetta:
+copia nel callback, decifratura dal `loop()` (`Link_Node_TakeWifi`). Un
+firmware vecchio lo scarta per lunghezza, che è giusto. Lato hub lo manda il
+task dell'auto-risposta (stack portato a 4 kB per mbedtls) **prima** del
+COMMAND, solo a una richiesta con `LINK_CFG_SA_WIFI` e impronta diversa da
+quella delle credenziali dichiarate con `Link_Hub_SetWifi()`. **Due cose
+cambiate per farci stare l'impronta nel `name` della richiesta**: una
+`CONFIG_REQ` non aggiorna più nome e tipo del peer sull'hub, e
+`Link_Node_RequestConfig()` non sovrascrive `name` se il chiamante ha messo
+l'estensione. Tutto il resto del perché nella Fase 7 di
+`docs/Stazione-Meteo.md`.
 
 **Protocollo** (`link_message_t`, 37 byte, ben sotto i 250 byte limite
 ESP-NOW v1.0): `protocol_version`/`msg_type` (HELLO/WELCOME/DATA/COMMAND)/

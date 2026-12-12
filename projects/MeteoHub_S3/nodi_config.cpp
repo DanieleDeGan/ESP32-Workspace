@@ -3,6 +3,7 @@
 #include "net_ota.h"        // net_server(), net_webAuthOk()
 #include "web_ui.h"         // app_evento()
 #include "rtc_time.h"
+#include "net_cfg.h"        // cfg_espnow_key(), le credenziali dell'hub
 #include <Preferences.h>
 
 static const char*    NS    = "nodicfg";
@@ -78,6 +79,13 @@ static void preparaRisposta(const Voce* v) {
 }
 
 void nodicfg_begin() {
+  // La chiave delle credenziali (v96): senza, la libreria non manda niente e
+  // i nodi restano con quelle che hanno.
+  uint8_t k[16];
+  if (cfg_espnow_key(k)) { Link_SetKey(k); Serial.println("[nodicfg] chiave ESP-NOW presente"); }
+  else Serial.println("[nodicfg] nessuna chiave ESP-NOW: le credenziali non si distribuiscono");
+  memset(k, 0, sizeof(k));
+
   Preferences p;
   if (p.begin(NS, true)) {
     for (int i = 0; i < remote_count(); i++) {
@@ -112,6 +120,7 @@ void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
   c.ultimaRichiesta = rtctime_now();
   c.revNodo = req.seq;
   c.saDissociarsi = (req.battery_mv & LINK_CFG_SA_DISSOCIARSI) != 0;
+  c.saWifi = Link_CfgReqGetExt(&req, &c.wifiImpronta, &c.fw);
 
   // Dissociazione confermata: il nodo ha la revisione che la chiedeva e sta
   // per dimenticare l'hub. Lo si dimentica anche qui, dal loop() (vedi
@@ -200,7 +209,26 @@ bool nodicfg_dissocia(const uint8_t mac[6], const char** errore) {
                      c.azioni | LINK_CFG_AZ_DISSOCIATI, errore);
 }
 
+// Le credenziali che l'hub distribuisce sono quelle con cui e' collegato
+// ADESSO, mai quelle in prova dal portale: a un nodo si mandano solo
+// credenziali che si sa che funzionano. Si controlla ogni 10 s; la libreria
+// ricalcola l'impronta solo quando cambiano.
+static void wifiDaDistribuire() {
+  static uint32_t ultimo = 0;
+  static char ssid[33] = "", pass[65] = "";
+  if (millis() - ultimo < 10000 && ultimo != 0) return;
+  ultimo = millis();
+  if (!net_isConnected() || cfg_wifi_in_prova() || !Link_HasKey()) return;
+  if (strcmp(ssid, cfg_ssid()) == 0 && strcmp(pass, cfg_pass()) == 0 && Link_Hub_WifiImpronta()) return;
+  strlcpy(ssid, cfg_ssid(), sizeof(ssid));
+  strlcpy(pass, cfg_pass(), sizeof(pass));
+  if (Link_Hub_SetWifi(ssid, pass))
+    Serial.printf("[nodicfg] credenziali da distribuire: rete \"%s\", impronta %08lx\n", ssid,
+                  (unsigned long)Link_Hub_WifiImpronta());
+}
+
 void nodicfg_loop() {
+  wifiDaDistribuire();
   if (!s_daDimenticareOk) return;
   s_daDimenticareOk = false;
   uint8_t mac[6];
@@ -245,6 +273,15 @@ static void jsonConfig(const RemoteNode& n, const NodoCfg* c) {
     j += ",\"azzera\":"; j += (c->azioni & LINK_CFG_AZ_AZZERA) ? "true" : "false";
     j += ",\"dissocia\":"; j += (c->azioni & LINK_CFG_AZ_DISSOCIATI) ? "true" : "false";
     j += ",\"sa_dissociarsi\":"; j += c->saDissociarsi ? "true" : "false";
+    // Le credenziali del WiFi (v96): allineate se l'impronta del nodo e'
+    // quella dell'hub. "da_mandare" si risolve alla prossima richiesta.
+    j += ",\"wifi\":\"";
+    if (!c->saWifi)                         j += "non_supportato";
+    else if (!Link_Hub_WifiImpronta())      j += "hub_senza_chiave_o_rete";
+    else if (c->wifiImpronta == Link_Hub_WifiImpronta()) j += "allineate";
+    else                                    j += "da_mandare";
+    j += "\"";
+    if (c->fw) j += ",\"fw\":" + String(c->fw);
     // Quanto puo' metterci al massimo un cambio ad arrivare: un nodo che
     // dorme chiede una volta ogni N risvegli. La UI lo dice prima di salvare.
     const uint32_t attesa = c->sonno ? (uint32_t)c->ogni * c->intervalloS : c->intervalloS;

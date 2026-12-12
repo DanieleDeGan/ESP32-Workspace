@@ -24,6 +24,9 @@
 #ifndef WEB_PASS
 #define WEB_PASS ""
 #endif
+#ifndef ESPNOW_KEY
+#define ESPNOW_KEY ""
+#endif
 
 static const char* NS = "rete";
 
@@ -97,6 +100,39 @@ const char* cfg_web_pass() { return s_wpass; }
 const char* cfg_ota_pass() { return s_ota; }
 const char* cfg_host()     { return s_host; }
 bool cfg_ha_wifi()         { return s_ssid[0] != '\0'; }
+
+// La chiave delle credenziali via ESP-NOW (v96): 32 cifre esadecimali in NVS
+// ("espnow_k"), seminate da ESPNOW_KEY di secrets.h. Diversa dalle altre in un
+// punto: una chiave assente o vuota NON e' una scelta, quindi si semina anche
+// sopra un valore vuoto -- un firmware pubblico (senza secrets.h) caricato per
+// primo non deve impedire di darla dopo.
+static bool hex16(const char* s, uint8_t out[16]) {
+  if (strlen(s) != 32) return false;
+  for (int i = 0; i < 16; i++) {
+    char b[3] = { s[2 * i], s[2 * i + 1], 0 };
+    char* fine = nullptr;
+    const long v = strtol(b, &fine, 16);
+    if (fine != b + 2) return false;
+    out[i] = (uint8_t)v;
+  }
+  // Tutti zeri e' il segnaposto di secrets.h.example, non una chiave.
+  for (int i = 0; i < 16; i++) if (out[i]) return true;
+  return false;
+}
+
+bool cfg_espnow_key(uint8_t out[16]) {
+  Preferences p;
+  if (!p.begin(NS, false)) return false;
+  String k = p.getString("espnow_k", "");
+  uint8_t prova[16];
+  if (!hex16(k.c_str(), prova) && hex16(ESPNOW_KEY, prova)) {
+    p.putString("espnow_k", ESPNOW_KEY);
+    Serial.println("[cfg] chiave ESP-NOW seminata da secrets.h");
+    k = ESPNOW_KEY;
+  }
+  p.end();
+  return hex16(k.c_str(), out);
+}
 bool cfg_wifi_in_prova()   { return s_inProva; }
 
 void cfg_wifi_nuove(const char* ssid, const char* pass) {

@@ -619,6 +619,7 @@ void remote_loop() {
       } else {
         link_message_t c = {};
         c.seq = req.seq;
+        Link_Hub_SendWifiIfNeeded(mac, &req);   // le credenziali prima, come il task
         const uint32_t attesa = millis() - rxMs;
         const bool ok = Link_Hub_SendCommandEx(mac, &c, 1, 100);
         if (r) {

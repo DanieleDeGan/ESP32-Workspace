@@ -302,7 +302,7 @@ Sottile strato sopra `SD_MMC` del core Arduino, non su `esp_vfs_fat_*` grezzo.
 
 ---
 
-### `EspNowLink` — `EspNowLink.h` (+ `link_peer.h/.cpp`, `link_node.cpp`, `link_hub.cpp`)
+### `EspNowLink` — `EspNowLink.h` (+ `link_peer.h/.cpp`, `link_node.cpp`, `link_hub.cpp`, `link_wifi.cpp`)
 
 **Ruolo**: livello di comunicazione **ESP-NOW** hub↔nodi per reti di sensori/attuatori.
 Scelto invece di MQTT/WiFi perché alcuni nodi sono a batteria e non serve
@@ -395,6 +395,12 @@ sconosciuti.
 `sendReliable()`. `node_on_new_peer()` accetta il WELCOME dell'hub (scarta
 qualunque altro `msg_type`/`node_type`) e si ferma al primo: non ci si
 "ri-accoppia" con un secondo hub.
+
+**`link_wifi.cpp`** — le credenziali del WiFi dall'hub ai nodi (2026-12-12):
+chiave condivisa (`Link_SetKey`), impronta HMAC-SHA256 troncata a 4 byte,
+cifratura AES-128-GCM di `link_wifi_msg_t` (mbedtls del core), estensione della
+`CONFIG_REQ` nel campo `name`, credenziali da distribuire sull'hub e buffer del
+messaggio arrivato sul nodo. Il nodo copia nel callback e decifra dal `loop()`.
 
 **`link_hub.cpp`** — ruolo hub:
 - `hub_on_new_peer()` accetta un MAC sconosciuto solo mentre

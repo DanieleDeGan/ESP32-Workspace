@@ -38,6 +38,11 @@ const char* cfg_host();        // nome host (mDNS, DHCP); mai vuoto
 
 bool cfg_ha_wifi();            // c'e' un SSID da provare?
 
+// La chiave AES-128 con cui viaggiano le credenziali del WiFi verso i nodi
+// (v96, EspNowLink). In NVS, seminata da ESPNOW_KEY di secrets.h (32 cifre
+// esadecimali, la STESSA dei nodi). false se non c'e'.
+bool cfg_espnow_key(uint8_t out[16]);
+
 // Credenziali WiFi nuove: diventano quelle correnti (anche in NVS) e le
 // correnti diventano le precedenti. Da confermare o annullare dopo la prova.
 void cfg_wifi_nuove(const char* ssid, const char* pass);
