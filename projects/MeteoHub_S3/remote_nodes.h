@@ -101,6 +101,24 @@ struct RemoteNode {
   float    delta3h;         // variazione a 3 h in hPa (NAN = storico insufficiente)
   uint8_t  trend;           // forecast_trend_t, TREND_IGNOTO finche' non si sa
   uint8_t  storicoSlot;     // slot di storico pieni: dice QUANTO manca al trend
+
+  // --- la configurazione dall'hub, passo 1: si MISURA (2026-12-12) -------
+  // Il nodo chiede (CONFIG_REQ) e l'hub risponde sempre. Prima di decidere
+  // ogni quanti risvegli un nodo a batteria possa permettersi di chiedere,
+  // serve sapere quanto ci mette l'hub a rispondere: il suo loop() a volte
+  // resta fermo per secondi (refresh e-ink, HTTPS). Due numeri, da due lati:
+  //  - attesa sull'hub: dall'arrivo della richiesta alla risposta (questa
+  //    scheda la misura da se');
+  //  - latenza vista dal nodo: dalla sua spedizione all'arrivo della risposta,
+  //    che il nodo riporta nella richiesta SUCCESSIVA (value[2]: ms, -1 = la
+  //    risposta non e' arrivata in tempo, 0 = prima richiesta).
+  uint32_t cfgRichieste;
+  uint32_t cfgRisposteKo;     // risposta non consegnata (un solo tentativo)
+  uint32_t cfgAttesaMs;       // l'ultima attesa sull'hub
+  uint32_t cfgAttesaMaxMs;
+  int32_t  cfgLatenzaNodoMs;  // l'ultima riportata dal nodo (vedi sopra)
+  int32_t  cfgLatenzaNodoMaxMs;
+  uint32_t cfgTimeoutNodo;    // quante volte il nodo ha riportato -1
 };
 
 // Da chiamare in setup(), DOPO net_begin(): non perche' serva la

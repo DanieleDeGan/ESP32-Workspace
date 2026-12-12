@@ -39,6 +39,9 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `Link_Hub_GetPeerCount()` / `Link_Hub_GetPeerInfo(i, …)` | il registro, **pollato** dal `loop()` invece di una callback: così la concorrenza col task del driver WiFi resta tutta dentro la libreria |
 | `Link_Hub_SendCommand(mac, msg)` | COMMAND unicast verso un nodo, con la stessa consegna affidabile |
 | `Link_Hub_Unknown(i, …)` / `Link_Hub_UnknownClear()` / `Link_Hub_UnknownEsito(e)` | chi bussa e non entra: MAC sconosciuti con RSSI e **motivo** dello scarto, annotati anche a finestra chiusa |
+| `Link_Node_RequestConfig(req, reply, timeout, &lat)` | **la configurazione dall'hub** (2026-12-12): manda una `CONFIG_REQ` e aspetta il COMMAND di risposta; 1 risposta, 0 timeout, -1 non partita. Non tocca il `seq` dei DATA |
+| `Link_Hub_TakeConfigReq(mac, req, &rx_ms)` | preleva una `CONFIG_REQ` in attesa, a turno fra i peer: si tiene nel peer come il WELCOME e si serve dal `loop()` |
+| `Link_Hub_SendCommandEx(mac, msg, tentativi, timeout)` | COMMAND con tentativi scelti: la risposta a una richiesta va con **uno solo** |
 
 
 Libreria per reti di sensori/attuatori: una board fa da **hub** e riceve dati da
@@ -48,6 +51,18 @@ sopra la libreria ufficiale `ESP_NOW`/`ESP_NOW_Peer` del core Arduino ESP32
 (bundled in `.../packages/esp32/hardware/esp32/<versione>/libraries/ESP_NOW/`),
 non su `esp_now.h` grezzo. **Indipendente da LVGL/`AMOLED191_Display`**: gira
 anche su schede senza schermo (è il caso tipico di un nodo sensore reale).
+
+**`LINK_MSG_CONFIG_REQ` (4), in coda all'enum** (2026-12-12): il nodo chiede,
+l'hub risponde **sempre** con un COMMAND (configurazione o «niente»), e il nodo
+dorme appena ha la risposta. **La struct non cambia** (`link_parse_message()`
+scarta ogni lunghezza diversa): un hub vecchio riceve la richiesta, non è né
+DATA né HELLO, e la ignora — il nodo va in timeout e prosegue. Lato nodo il
+COMMAND lo cattura la libreria (`link_node_on_command()`, chiamata da
+`LinkPeer::onReceive()` sul task del driver: copia sotto spinlock + semaforo),
+indipendentemente dalla callback dell'app. Lato hub la richiesta si tiene nel
+peer (`reqPending`, `lastReq`, `reqRxMs` sotto `g_link_registry_mux`) e la
+risposta parte dal `loop()`. Progetto completo: Fase 7 di
+`docs/Stazione-Meteo.md`, «Revisione del 2026-10-11».
 
 **Protocollo** (`link_message_t`, 37 byte, ben sotto i 250 byte limite
 ESP-NOW v1.0): `protocol_version`/`msg_type` (HELLO/WELCOME/DATA/COMMAND)/

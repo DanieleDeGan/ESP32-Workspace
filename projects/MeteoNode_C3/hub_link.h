@@ -142,6 +142,20 @@ uint32_t hub_sent_fail();
 // questa funzione risolve il canale cambiato, non l'hub spento.
 uint8_t hub_scan_channels();
 
+// La configurazione dall'hub, PASSO 1: si misura soltanto (2026-12-12).
+// Dopo un DATA consegnato manda una CONFIG_REQ e aspetta la risposta dell'hub
+// fino a timeout_ms; nella richiesta riporta la latenza della risposta
+// precedente (ms, -1 = non arrivata, 0 = prima richiesta), cosi' la si legge
+// anche sull'hub senza toccare il nodo. La risposta oggi e' sempre "niente":
+// la configurazione vera arriva col passo 2.
+// Torna 1 risposta arrivata, 0 timeout, -1 richiesta non partita.
+int      hub_chiedi_config(uint32_t timeout_ms);
+uint32_t hub_cfg_richieste();
+uint32_t hub_cfg_risposte();
+uint32_t hub_cfg_timeout();
+int32_t  hub_cfg_latenza_ms();      // l'ultima (-1 = timeout, 0 = mai)
+uint32_t hub_cfg_latenza_max_ms();
+
 // Quante volte la scansione ha ritrovato l'hub, da sempre (NVS, gestito dal
 // .ino): dice se l'AP sta cambiando canale davvero e quanto spesso.
 

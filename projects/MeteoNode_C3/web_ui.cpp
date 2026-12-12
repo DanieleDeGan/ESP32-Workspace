@@ -529,6 +529,11 @@ static void handleStato() {
   j += F(",\"espnow_ripartenza_motivo\":\""); j += s.espnow_ripartenza_motivo; j += F("\"");
   j += F(",\"espnow_riavvii_muti\":"); j += s.espnow_riavvii_muti;
   j += F(",\"espnow_muto_da_s\":"); j += s.espnow_muto_da_s;
+  j += F(",\"config_richieste\":"); j += s.cfg_richieste;
+  j += F(",\"config_risposte\":"); j += s.cfg_risposte;
+  j += F(",\"config_timeout\":"); j += s.cfg_timeout;
+  j += F(",\"config_latenza_ms\":"); j += s.cfg_latenza_ms;
+  j += F(",\"config_latenza_max_ms\":"); j += s.cfg_latenza_max;
   j += F(",\"hello_ok\":");     j += s.hello_ok;
   j += F(",\"hello_ko\":");     j += s.hello_ko;
   j += F(",\"uptime\":");        j += millis() / 1000;

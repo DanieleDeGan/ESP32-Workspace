@@ -65,6 +65,16 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
 
 **Vincoli e scelte da conoscere**:
 
+- **Le richieste di configurazione dei nodi** (`v92`, 2026-12-12, passo 1
+  della Fase 7): `remote_loop()`, subito dopo `Link_Hub_Poll()`, preleva una
+  `CONFIG_REQ` per giro e risponde con un COMMAND «niente» (stessa revisione),
+  **un tentativo solo**. Per nodo misura l'attesa sull'hub (arrivo →
+  risposta) e la latenza che il nodo riporta, in `/api/nodi` → `config`
+  (`null` se il nodo non ha mai chiesto). Serve a scegliere ogni quanti
+  risvegli un nodo a batteria può permettersi di chiedere: il `loop()` resta
+  fermo fino a 2,6 s nei refresh dell'e-ink e ~1,2 s nel controllo degli
+  aggiornamenti, ed è quella coda che interessa.
+
 - **Aggiornamento automatico** (`v88`, 2026-12-12, `aggiorna.*`, voce 47 del
   backlog). Ogni `ogni_h` ore (default 6, il primo controllo 3 minuti dopo il
   boot) l'hub legge `manifest.json` e `manifest.sig` da

@@ -3139,6 +3139,12 @@ canale), l'OTA no.
   un dispositivo sempre acceso con Tailscale come subnet router, o la VPN del
   router se ce l'ha.
 
+**Passo 1 FATTO il 2026-12-12** (`EspNowLink` + hub `v92` + nodo `v23`):
+`CONFIG_REQ` nella libreria, l'hub risponde «niente» e misura, il nodo a muro
+chiede dopo ogni DATA e riporta la latenza. Primo dato: **4 ms** di andata e
+ritorno visti dal nodo, **1 ms** d'attesa sull'hub. Resta da raccogliere la
+coda (refresh e-ink, HTTPS) prima di scegliere N per il nodo a batteria.
+
 **Le regole del progetto di agosto che restano**, più due nuove:
 
 1. **Il nodo non si fida del numero che riceve**: clamp sempre, lato nodo.

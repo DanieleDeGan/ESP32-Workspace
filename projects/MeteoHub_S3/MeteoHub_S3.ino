@@ -200,7 +200,7 @@
 // quanti eventi di disconnessione. Il 15/11 alle 23:01 il modem ha fatto
 // cadere tutto il 2,4 GHz e qui non ne restava traccia. Vedi diarioWifi() e
 // il registro delle cadute in net_ota.cpp.
-static const char FW_VERSION[] = "v91";
+static const char FW_VERSION[] = "v92";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

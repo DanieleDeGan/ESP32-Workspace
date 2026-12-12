@@ -316,6 +316,38 @@ bool hub_resume(const char* node_name, uint8_t canale, const uint8_t hub_mac[6])
 void     hub_seq_set(uint32_t seq) { Link_Node_SetSeq(seq); }
 uint32_t hub_seq_get()             { return Link_Node_GetSeq(); }
 
+// --- configurazione dall'hub, passo 1: la misura della latenza ------------
+static uint32_t s_cfgRichieste = 0, s_cfgRisposte = 0, s_cfgTimeout = 0, s_cfgLatMax = 0;
+static int32_t  s_cfgLat = 0;
+
+int hub_chiedi_config(uint32_t timeout_ms) {
+  if (!s_ready || !Link_Node_IsPaired()) return -1;
+  link_message_t req = {};
+  req.seq = 0;                       // revisione applicata: nessuna, finche' non c'e' il passo 2
+  req.value[0] = NAN;                // (passo 2: durata del sonno in vigore)
+  req.value[1] = NAN;                // (passo 2: ogni quanti risvegli si chiede)
+  req.value[2] = (float)s_cfgLat;    // la latenza della risposta PRECEDENTE
+  link_message_t risposta;
+  uint32_t lat = 0;
+  const int r = Link_Node_RequestConfig(&req, &risposta, timeout_ms, &lat);
+  if (r < 0) return r;
+  s_cfgRichieste++;
+  if (r == 1) {
+    s_cfgRisposte++;
+    s_cfgLat = (int32_t)(lat ? lat : 1);   // 0 vuol dire "mai": un 0 vero diventa 1
+    if (lat > s_cfgLatMax) s_cfgLatMax = lat;
+  } else {
+    s_cfgTimeout++;
+    s_cfgLat = -1;
+  }
+  return r;
+}
+uint32_t hub_cfg_richieste()      { return s_cfgRichieste; }
+uint32_t hub_cfg_risposte()       { return s_cfgRisposte; }
+uint32_t hub_cfg_timeout()        { return s_cfgTimeout; }
+int32_t  hub_cfg_latenza_ms()     { return s_cfgLat; }
+uint32_t hub_cfg_latenza_max_ms() { return s_cfgLatMax; }
+
 uint32_t hub_sent_ok()   { return s_ok; }
 uint32_t hub_sent_fail() { return s_fail; }
 

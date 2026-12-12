@@ -21,6 +21,10 @@ bool link_parse_message(const uint8_t *data, int len, link_message_t *out);
 /** Notifica la callback applicativa registrata con Link_OnMessage(), se presente. */
 void link_notify_app(const uint8_t mac[6], const link_message_t *msg);
 
+/** Lato nodo: un COMMAND dall'hub, consegnato a Link_Node_RequestConfig()
+ *  che lo sta aspettando. Gira sul task del driver WiFi: copia e segnala. */
+void link_node_on_command(const link_message_t *msg);
+
 /** Identita' di questo dispositivo, impostata da Link_Init(), letta da
  *  entrambi i ruoli (usata per timbrare name/node_type sui messaggi in uscita). */
 extern link_node_type_t g_link_self_type;
@@ -83,6 +87,9 @@ public:
     link_message_t lastData = {};
     bool hasData = false;
     bool welcomePending = false;   // lato hub: WELCOME accodato, non ancora inviato (vedi Link_Hub_Poll)
+    bool reqPending = false;       // lato hub: CONFIG_REQ arrivata, non ancora servita
+    link_message_t lastReq = {};   // l'ultima CONFIG_REQ (una sola: la nuova sostituisce)
+    uint32_t reqRxMs = 0;          // millis() al suo arrivo
 
 private:
     // Segnala da onSent() (task del driver WiFi, spesso Core 0) a sendReliable()

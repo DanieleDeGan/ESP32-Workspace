@@ -415,6 +415,22 @@ static void handleApiNodi() {
     // cadenza si impara solo dai pacchetti in sequenza, perche' un delta
     // misurato a cavallo di un buco non e' un periodo.
     json += "\"intervallo_campioni\":" + String(r.intervalloCampioni) + ",";
+    // La configurazione dall'hub, passo 1: quanto ci mette l'hub a rispondere
+    // (vedi RemoteNode). `null` finche' il nodo non ha mai chiesto, o non ha
+    // ancora riportato una latenza.
+    if (r.cfgRichieste) {
+      json += "\"config\":{\"richieste\":" + String(r.cfgRichieste);
+      json += ",\"risposte_ko\":" + String(r.cfgRisposteKo);
+      json += ",\"attesa_hub_ms\":" + String(r.cfgAttesaMs);
+      json += ",\"attesa_hub_max_ms\":" + String(r.cfgAttesaMaxMs);
+      json += ",\"latenza_nodo_ms\":";
+      if (r.cfgLatenzaNodoMs > 0) json += String(r.cfgLatenzaNodoMs); else json += "null";
+      json += ",\"latenza_nodo_max_ms\":";
+      if (r.cfgLatenzaNodoMaxMs > 0) json += String(r.cfgLatenzaNodoMaxMs); else json += "null";
+      json += ",\"timeout_nodo\":" + String(r.cfgTimeoutNodo) + "},";
+    } else {
+      json += "\"config\":null,";
+    }
     json += "\"batteria_mv\":"   + String(r.batteria_mv) + ",";
     // Il livello in tacche, calcolato dal FIRMWARE con le stesse soglie e la
     // stessa isteresi del pannello: `null` dove la batteria non c'e'. Il web

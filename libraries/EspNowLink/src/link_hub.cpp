@@ -464,7 +464,37 @@ bool Link_Hub_GetPeerInfo(int index, uint8_t mac_out[6], link_node_type_t *type_
     return true;
 }
 
+bool Link_Hub_TakeConfigReq(uint8_t mac_out[6], link_message_t *req_out, uint32_t *rx_ms_out)
+{
+    // A turno, come i WELCOME: un nodo che chiede di continuo non deve far
+    // aspettare gli altri.
+    static int s_req_prossimo = 0;
+    bool trovata = false;
+    portENTER_CRITICAL(&s_registry_mux);
+    for (int k = 0; k < s_peer_count; k++) {
+        const int i = (s_req_prossimo + k) % s_peer_count;
+        LinkPeer *peer = s_peers[i];
+        if (peer != nullptr && peer->reqPending) {
+            if (mac_out) memcpy(mac_out, peer->addr(), 6);
+            if (req_out) *req_out = peer->lastReq;
+            if (rx_ms_out) *rx_ms_out = peer->reqRxMs;
+            peer->reqPending = false;
+            s_req_prossimo = i + 1;
+            trovata = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&s_registry_mux);
+    return trovata;
+}
+
 bool Link_Hub_SendCommand(const uint8_t mac[6], link_message_t *msg)
+{
+    return Link_Hub_SendCommandEx(mac, msg, 3, 300);
+}
+
+bool Link_Hub_SendCommandEx(const uint8_t mac[6], link_message_t *msg,
+                            int max_attempts, uint32_t ack_timeout_ms)
 {
     if (mac == nullptr || msg == nullptr) {
         return false;
@@ -486,5 +516,5 @@ bool Link_Hub_SendCommand(const uint8_t mac[6], link_message_t *msg)
     msg->protocol_version = LINK_PROTOCOL_VERSION;
     msg->msg_type = LINK_MSG_COMMAND;
     msg->node_type = LINK_NODE_HUB;
-    return target->sendReliable(*msg);
+    return target->sendReliable(*msg, max_attempts, ack_timeout_ms);
 }

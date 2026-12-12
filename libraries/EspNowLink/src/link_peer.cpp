@@ -152,8 +152,19 @@ void LinkPeer::onReceive(const uint8_t *data, size_t len, bool broadcast)
         // lasciarlo bloccato in attesa per sempre (l'hub non richiamerebbe mai
         // altrimenti hub_on_new_peer per un MAC gia' registrato).
         welcomePending = true;
+    } else if (msg.msg_type == LINK_MSG_CONFIG_REQ) {
+        // Si tiene nel peer e la serve il loop() (Link_Hub_TakeConfigReq):
+        // rispondere da qui vorrebbe dire chiamare il driver dal suo stesso
+        // task, la cosa che questa libreria non fa mai.
+        lastReq = msg;
+        reqPending = true;
+        reqRxMs = millis();
     }
     portEXIT_CRITICAL(&g_link_registry_mux);
+
+    if (msg.msg_type == LINK_MSG_COMMAND && g_link_self_type != LINK_NODE_HUB) {
+        link_node_on_command(&msg);
+    }
 
     // Fuori dal lock: la callback dell'app e' codice di altri, e la copia che
     // riceve (msg) e' locale, quindi non ha bisogno di protezione.

@@ -189,7 +189,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v22";
+static const char FW_VERSION[] = "v23";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -446,6 +446,10 @@ static const uint32_t RISVEGLI_MUTI_MAX = 5;
 // Acceso dalla pagina e persistito in NVS. Di default SPENTO: un firmware
 // nuovo si comporta come prima finche' non glielo si chiede esplicitamente.
 static bool     s_sleepOn = false;
+
+// Quanto si aspetta la risposta dell'hub a una richiesta di configurazione
+// (v23, passo 1). Largo perche' qui si MISURA: sul nodo a muro non costa.
+static const uint32_t CONFIG_TIMEOUT_MS = 3000;
 
 // Quanto resta sveglio dopo un'accensione vera prima di cominciare a dormire.
 // E' LA VIA DI RIENTRO: un nodo che dorme non risponde all'OTA, quindi deve
@@ -1085,10 +1089,19 @@ static void readAndPrint() {
   // con un if. Attenzione: puo' trattenere loop() fino a ~1 s quando l'hub
   // non risponde (ritentativi di EspNowLink), accettabile a questa cadenza.
   const float battV = readBatteryV();
-  hub_send_measure(ahtRead ? tAht : NAN,
-                   ahtRead ? rh   : NAN,
-                   bmpRead ? hPa  : NAN,
-                   isnan(battV) ? 0 : (uint16_t)(battV * 1000.0f));
+  const bool consegnato =
+    hub_send_measure(ahtRead ? tAht : NAN,
+                     ahtRead ? rh   : NAN,
+                     bmpRead ? hPa  : NAN,
+                     isnan(battV) ? 0 : (uint16_t)(battV * 1000.0f));
+
+  // La configurazione dall'hub, PASSO 1 (v23): si chiede e si misura quanto
+  // ci mette l'hub a rispondere. SOLO da sveglio, cioe' sul nodo a muro, dove
+  // la radio e' accesa comunque e aspettare non costa niente: sul nodo a
+  // batteria ogni millisecondo di attesa e' carica, e quanto concederne lo si
+  // decide coi numeri che escono da qui. Timeout largo apposta: interessa
+  // anche la coda lunga (refresh dell'e-ink, controllo degli aggiornamenti).
+  if (consegnato && !s_sleepOn) hub_chiedi_config(CONFIG_TIMEOUT_MS);
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,6 +1151,11 @@ void app_get_snapshot(app_snapshot_t &out) {
   out.espnow_riavvii_muti      = hub_riavvii_muti();
   out.espnow_muto_da_s         = hub_muto_da_s();
   hub_hello_stats(&out.hello_ok, &out.hello_ko);
+  out.cfg_richieste   = hub_cfg_richieste();
+  out.cfg_risposte    = hub_cfg_risposte();
+  out.cfg_timeout     = hub_cfg_timeout();
+  out.cfg_latenza_ms  = hub_cfg_latenza_ms();
+  out.cfg_latenza_max = hub_cfg_latenza_max_ms();
 }
 
 // ---------------------------------------------------------------------------

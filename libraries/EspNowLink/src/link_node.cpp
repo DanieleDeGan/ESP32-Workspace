@@ -30,6 +30,21 @@ static bool s_has_last = false;
 static uint32_t s_last_hello_ms = 0;
 static uint32_t s_seq = 0;
 
+// La risposta dell'hub a una CONFIG_REQ: la copia il task del driver WiFi, la
+// aspetta Link_Node_RequestConfig() sul loop(). Semaforo e non un bool, per
+// la stessa ragione di sendReliable(): visibilita' fra core.
+static SemaphoreHandle_t s_cmd_sem = nullptr;
+static portMUX_TYPE      s_cmd_mux = portMUX_INITIALIZER_UNLOCKED;
+static link_message_t    s_cmd = {};
+
+void link_node_on_command(const link_message_t *msg)
+{
+    portENTER_CRITICAL(&s_cmd_mux);
+    s_cmd = *msg;
+    portEXIT_CRITICAL(&s_cmd_mux);
+    if (s_cmd_sem) xSemaphoreGive(s_cmd_sem);
+}
+
 static void node_on_new_peer(const esp_now_recv_info_t *info, const uint8_t *data, int len, void *arg)
 {
     if (s_paired) {
@@ -56,6 +71,7 @@ static void node_on_new_peer(const esp_now_recv_info_t *info, const uint8_t *dat
 
 void link_node_start(void)
 {
+    if (s_cmd_sem == nullptr) s_cmd_sem = xSemaphoreCreateBinary();   // anche dopo Link_Node_Restart()
     s_broadcast_peer = new LinkPeer(ESP_NOW.BROADCAST_ADDR, g_link_channel);
     s_broadcast_peer->addPeer();
     ESP_NOW.onNewPeer(node_on_new_peer, nullptr);
@@ -188,6 +204,39 @@ bool Link_Node_SendData(link_message_t *msg)
     s_last_data = *msg;      // per Link_Node_ResendLast(): stesso seq, altro canale
     s_has_last  = true;
     return s_hub_peer->sendReliable(*msg);
+}
+
+int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
+                            uint32_t timeout_ms, uint32_t *latency_ms_out)
+{
+    if (!s_paired || s_hub_peer == nullptr || req == nullptr || s_cmd_sem == nullptr) {
+        return -1;
+    }
+    req->protocol_version = LINK_PROTOCOL_VERSION;
+    req->msg_type = LINK_MSG_CONFIG_REQ;
+    req->node_type = g_link_self_type;
+    strncpy(req->name, g_link_self_name, LINK_NAME_LEN - 1);
+    req->name[LINK_NAME_LEN - 1] = '\0';
+    // Il seq lo mette il chiamante (la revisione applicata) e s_seq non si
+    // tocca: vedi EspNowLink.h.
+
+    xSemaphoreTake(s_cmd_sem, 0);   // un COMMAND vecchio non e' la risposta a questa
+    const uint32_t t0 = millis();
+    // Due tentativi brevi: la richiesta e' piccola e l'hub e' sveglio; il
+    // tempo che conta e' quello dopo, l'attesa della risposta.
+    if (!s_hub_peer->sendReliable(*req, 2, 150)) {
+        return -1;
+    }
+    if (xSemaphoreTake(s_cmd_sem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        return 0;
+    }
+    if (latency_ms_out) *latency_ms_out = millis() - t0;
+    if (reply_out) {
+        portENTER_CRITICAL(&s_cmd_mux);
+        *reply_out = s_cmd;
+        portEXIT_CRITICAL(&s_cmd_mux);
+    }
+    return 1;
 }
 
 bool Link_Node_ResendLast(int max_attempts, uint32_t ack_timeout_ms)

@@ -587,6 +587,41 @@ void remote_loop() {
 
   Link_Hub_Poll();   // invia i WELCOME accodati dal callback di ricezione
 
+  // Le richieste di configurazione, SUBITO dopo: il nodo dall'altra parte ha
+  // la radio accesa finche' non riceve la risposta, e ogni millisecondo qui e'
+  // batteria sua. Una per giro, come i WELCOME, e con UN tentativo: se il nodo
+  // non la sente richiedera' al giro dopo.
+  {
+    uint8_t mac[6];
+    link_message_t req;
+    uint32_t rxMs;
+    if (Link_Hub_TakeConfigReq(mac, &req, &rxMs)) {
+      RemoteNode* r = nullptr;
+      for (int i = 0; i < s_count; i++) {
+        if (memcmp(s_nodi[i].mac, mac, 6) == 0) { r = &s_nodi[i]; break; }
+      }
+      // Passo 1: la risposta e' sempre "niente" -- stessa revisione che il nodo
+      // dichiara di avere. I campi della configurazione vera arriveranno col
+      // passo 2; qui si misura soltanto.
+      link_message_t c = {};
+      c.seq = req.seq;
+      const uint32_t attesa = millis() - rxMs;
+      const bool ok = Link_Hub_SendCommandEx(mac, &c, 1, 100);
+      if (r) {
+        r->cfgRichieste++;
+        if (!ok) r->cfgRisposteKo++;
+        r->cfgAttesaMs = attesa;
+        if (attesa > r->cfgAttesaMaxMs) r->cfgAttesaMaxMs = attesa;
+        const int32_t lat = isfinite(req.value[2]) ? (int32_t)req.value[2] : 0;
+        if (lat != 0) {
+          r->cfgLatenzaNodoMs = lat;
+          if (lat < 0) r->cfgTimeoutNodo++;
+          else if (lat > r->cfgLatenzaNodoMaxMs) r->cfgLatenzaNodoMaxMs = lat;
+        }
+      }
+    }
+  }
+
   if (s_pairing && (int32_t)(millis() - s_pairingFineMs) >= 0) {
     remote_pairing_close();
     Serial.println("[ESP-NOW] finestra di pairing chiusa.");

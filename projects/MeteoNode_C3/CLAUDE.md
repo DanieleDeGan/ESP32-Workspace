@@ -278,6 +278,23 @@ ogni sonno e ha già l'uscita di sicurezza dopo 5 risvegli muti. Il codice
 compila anche per lui ma lì non scatta: le soglie (10 minuti, 3 DATA di fila,
 tutto in RAM) non si raggiungono dentro un risveglio di pochi secondi.
 
+## La configurazione dall'hub, passo 1: si misura (da `v23`, 2026-12-12)
+
+Dopo ogni DATA consegnato, **solo da sveglio** (`!s_sleepOn`, cioè il nodo a
+muro), `hub_chiedi_config()` manda una `CONFIG_REQ` e aspetta la risposta
+dell'hub fino a `CONFIG_TIMEOUT_MS` (3000: largo apposta, qui si misura e la
+radio è accesa comunque). Nella richiesta successiva riporta in `value[2]` la
+latenza della precedente (ms, `-1` = non arrivata, `0` = prima), così la si
+legge anche dall'hub. In `/api/stato`: `config_richieste`, `config_risposte`,
+`config_timeout`, `config_latenza_ms`, `config_latenza_max_ms`.
+- **Il nodo a batteria non chiede**: in sonno ogni millisecondo d'attesa è
+  carica, e quanto concederne si decide coi numeri che escono da qui. È ancora
+  `v21` e non va aggiornato per questo.
+- **Il `seq` dei DATA non si tocca**: la richiesta porta la revisione di
+  configurazione (oggi 0), non un numero di sequenza.
+- Primo dato, appena caricata: risposta in **4 ms** dal nodo, **1 ms**
+  d'attesa sull'hub.
+
 **Dove scrivere la logica**: nel `.ino` (misura, previsione, ciclo di sonno).
 `forecast.h`, `hub_link.*`, `rtc_time.*`, `net_ota.*`, `web_ui.*` sono
 boilerplate per compito.

@@ -75,6 +75,9 @@ typedef enum {
     LINK_MSG_WELCOME = 1,   // hub -> nodo, unicast: pairing accettato
     LINK_MSG_DATA = 2,      // nodo -> hub, unicast: lettura sensore
     LINK_MSG_COMMAND = 3,   // hub -> nodo, unicast: comando attuatore/config
+    LINK_MSG_CONFIG_REQ = 4,// nodo -> hub, unicast: "sono sveglio, hai qualcosa per me?"
+                            // (in coda all'enum: un hub vecchio lo riceve, non e' ne'
+                            //  DATA ne' HELLO, e lo ignora; il nodo va in timeout)
 } link_msg_type_t;
 
 /**
@@ -306,6 +309,30 @@ bool Link_Node_SendData(link_message_t *msg);
  */
 bool Link_Node_ResendLast(int max_attempts, uint32_t ack_timeout_ms);
 
+/**
+ * La configurazione dall'hub (Fase 7, "il nodo chiede, l'hub risponde
+ * sempre"). Manda una CONFIG_REQ all'hub e ASPETTA la sua risposta, un
+ * COMMAND: con una configurazione nuova o con "niente" (stessa revisione).
+ * Il nodo deve andare a dormire appena l'ha ricevuta: la finestra dura quanto
+ * l'hub ci mette a rispondere, non un timeout fisso.
+ *
+ * `req` lo riempie il chiamante solo nei campi suoi: seq = revisione di
+ * configurazione applicata, value[] e battery_mv secondo il contratto
+ * dell'applicazione. protocol_version/msg_type/node_type/name li timbra la
+ * libreria -- il NOME VERO e' obbligatorio, perche' l'hub aggiorna nome e tipo
+ * del peer ad ogni messaggio (LinkPeer::onReceive).
+ *
+ * NON tocca il seq dei DATA: una richiesta non e' una misura, e un buco nel
+ * seq l'hub lo conterebbe come pacchetto perso.
+ *
+ * Ritorna 1 se la risposta e' arrivata (copiata in *reply_out, latenza dalla
+ * spedizione all'arrivo in *latency_ms_out), 0 se la richiesta e' stata
+ * consegnata ma la risposta non e' arrivata entro timeout_ms (hub occupato o
+ * firmware vecchio), -1 se la richiesta non e' nemmeno partita.
+ */
+int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
+                            uint32_t timeout_ms, uint32_t *latency_ms_out);
+
 /* ---------------------------------------------------------------------- */
 /* Ruolo hub/master                                                        */
 /* ---------------------------------------------------------------------- */
@@ -379,6 +406,25 @@ bool Link_Hub_GetPeerInfo(int index, uint8_t mac_out[6], link_node_type_t *type_
  *  Ritorna false se il MAC non e' un peer associato o se anche l'ultimo
  *  tentativo fallisce. */
 bool Link_Hub_SendCommand(const uint8_t mac[6], link_message_t *msg);
+
+/** Come Link_Hub_SendCommand(), con tentativi e timeout scelti dal chiamante.
+ *  La risposta a una CONFIG_REQ va mandata con UN tentativo solo: i tre di
+ *  default sono fino a ~1 s di loop() fermo, e se il nodo non la sente
+ *  richiedera' comunque al giro dopo. */
+bool Link_Hub_SendCommandEx(const uint8_t mac[6], link_message_t *msg,
+                            int max_attempts, uint32_t ack_timeout_ms);
+
+/**
+ * Preleva UNA richiesta di configurazione in attesa (CONFIG_REQ), a turno fra
+ * i peer. La richiesta non arriva per callback ma si tiene nel peer, come il
+ * WELCOME: chi gira sul task del driver WiFi copia e basta, e la risposta
+ * parte dal loop(). Da chiamare ad ogni giro, e rispondere SUBITO: ogni
+ * millisecondo qui e' radio accesa sul nodo.
+ *
+ * *rx_ms_out = millis() all'arrivo, per misurare quanto la richiesta e'
+ * rimasta in attesa sull'hub. false se non c'e' niente da servire.
+ */
+bool Link_Hub_TakeConfigReq(uint8_t mac_out[6], link_message_t *req_out, uint32_t *rx_ms_out);
 
 /* -------------------------------------------------------------------------
  *  L'orecchio: chi bussa e non entra

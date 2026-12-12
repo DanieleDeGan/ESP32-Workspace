@@ -110,6 +110,9 @@ struct app_snapshot_t {
   const char* espnow_ripartenza_motivo;
   uint32_t    espnow_riavvii_muti;
   uint32_t    espnow_muto_da_s;
+  // configurazione dall'hub, passo 1 (v23): latenza della risposta
+  uint32_t    cfg_richieste, cfg_risposte, cfg_timeout, cfg_latenza_max;
+  int32_t     cfg_latenza_ms;
   uint32_t    hello_ok;
   uint32_t    hello_ko;
 };
