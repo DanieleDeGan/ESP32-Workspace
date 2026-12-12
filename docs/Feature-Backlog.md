@@ -80,10 +80,60 @@ dall'utente:
    **FATTO il 2026-12-12**, poi
 5. **Configurazione dei nodi dall'hub** (voce 11) con dentro le credenziali
    del WiFi e il comando «aggiornati»: il nodo scarica il firmware **dall'hub
-   in LAN**, che l'ha preso da internet per lui.
+   in LAN**, che l'ha preso da internet per lui. Progetto dell'aggiornamento
+   nella **voce 48**.
 **Fuori dal firmware**: per guardare la dashboard da casa serve comunque una
 VPN verso quella rete (Tailscale come subnet router, o la VPN del router).
 Per gli aggiornamenti, col passo 4, no.
+
+### 48. I nodi si aggiornano dal manifest dell'hub (progettata il 2026-12-12)
+**Cosa**: quando il manifest firmato su `meteohub-firmware` ha una versione
+più nuova del firmware di un nodo, quel nodo si aggiorna **senza PC e senza
+power-cycle**. Oggi l'aggiornamento automatico (voce 47) copre solo l'hub;
+i nodi si aggiornano dal PC con `riavvia` + OTA su `/update`.
+**Perché**: è l'ultimo pezzo che manca all'impianto da regalare (voce 46,
+passo 5): lì nessun PC raggiunge la rete dei nodi.
+**Il disegno — l'hub decide quando e serve il file, il nodo verifica**:
+1. **Il manifest elenca anche i nodi**, una voce per scheda (XIAO C3, DOIT):
+   versione, dimensione, SHA-256, firmati come quella dell'hub. Era già
+   previsto dalla voce 47 («una voce per variante, ... nodo»).
+   `tools/pubblica.py` compila e pubblica anche i nodi, senza segreti nel
+   `.bin` (servono le credenziali in NVS anche sul nodo).
+2. **Il nodo dice che versione ha**: il numero (26 per `v26`) nel **byte alto
+   dei flag della richiesta**, oggi libero (nelle risposte è delle azioni, in
+   richiesta no). Costo zero sul filo.
+3. **L'hub scarica il `.bin` del nodo** da GitHub (HTTPS, come per sé) **sulla
+   microSD** insieme a manifest e firma, e li serve in LAN.
+4. **L'hub manda l'azione «aggiornati»** a un nodo indietro, con le stesse
+   regole dell'hub: di notte o su comando, e per il nodo a batteria solo sopra
+   una soglia di tensione.
+5. **Il nodo accende il WiFi, scarica da `http://<hub>/`** manifest, firma e
+   `.bin`, **verifica lui la firma ECDSA e lo SHA-256** (non si fida della
+   LAN), scrive con `Update`, riavvia e conferma il firmware dopo qualche
+   minuto sano — altrimenti il bootloader torna indietro, come sull'hub (v90).
+**Perché così e non altrimenti**:
+- **Dall'hub e non da GitHub**: il nodo non ha bisogno di HTTPS (la pila TLS
+  costa flash, e il nodo a muro DOIT è già all'**89 %**), il download in LAN è
+  più breve (meno carica sul nodo a batteria), e un nodo senza internet si
+  aggiorna lo stesso.
+- **La firma la verifica il nodo**: verificare ECDSA è un calcolo (mbedtls,
+  già nel core), non una connessione; così il nodo non deve fidarsi né
+  dell'hub né della rete di casa.
+- **Il nodo scarica, l'hub non spinge**: all'hub non servono IP e password
+  OTA del nodo, e un hub lento non tiene appeso un upload.
+**Costo per il nodo a batteria**: ~1,2 MB in LAN, pochi secondi di WiFi —
+meno di una finestra di veglia, una volta per versione.
+**Da decidere / verificare prima**:
+- **come il nodo trova l'hub in WiFi**: mDNS dal nodo (`MDNS.queryHost`, che
+  sull'ESP32 funziona anche se dal PC Windows `.local` no) o l'IP passato
+  dall'hub in una risposta — da scegliere;
+- **rollback sul C3** col bootloader del core Arduino: sull'S3 provato (v90),
+  sul C3 da verificare con una versione guasta apposta;
+- **flash del DOIT** (89 %): la verifica ECDSA e il client HTTP devono starci;
+- **prerequisito**: le credenziali WiFi dall'hub (voce 11, `LINK_MSG_WIFI`),
+  o un nodo che cambia rete non scarica niente.
+**Costo**: medio-alto — manifest e `pubblica.py`, hub (download e file sulla
+SD), nodo (download, verifica, conferma), un bit di versione nella richiesta.
 
 ### 47. Aggiornamento automatico dell'hub da un indirizzo pubblico (2026-12-12) — FATTA (`v88`-`v91`)
 **FATTA il 2026-12-12** e provata sull'hub di casa: installazione da GitHub
@@ -685,7 +735,7 @@ applica — intervallo, N, sonno, soglia di batteria, riavvia; dalla sera
 stessa (hub `v95`, nodo `v26`) anche **azzera contatori** e **dissociati**.
 Provati sul nodo a muro; in sonno provata la richiesta sul nodo a batteria
 (`v25`). Mancano la prova di dissociati, poi nome, altitudine per nodo e
-credenziali WiFi. Progetto e diario in
+credenziali WiFi; poi l'aggiornamento dei nodi dal manifest (voce 48). Progetto e diario in
 `docs/Stazione-Meteo.md`, Fase 7.
 **Il meccanismo**: niente finestra fissa. Ogni N risvegli il nodo, dopo il DATA,
 manda una **richiesta** (`LINK_MSG_CONFIG_REQ`, tipo nuovo, struct invariata);

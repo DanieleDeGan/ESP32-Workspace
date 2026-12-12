@@ -3221,6 +3221,30 @@ batteria può stare sui ~100 ms.
   nodo che non chiederà più.
 - **Da provare**: dissociati, quando si può riassociare subito il nodo.
 
+**`riavvia` provato la sera stessa sul nodo a batteria**: accodato alle
+20:10:27, il nodo l'ha ricevuto al risveglio, si è riavviato con WiFi e OTA,
+e alle 20:11:56 girava la `v26` caricata dal PC — **niente più power-cycle**
+per aggiornare un nodo che sa ricevere la configurazione.
+
+**Aggiunta del 2026-12-12: come si aggiornano i nodi da soli** (progetto, non
+fatto; voce 48 del backlog). L'aggiornamento automatico dell'hub (voce 47)
+copre solo l'hub. Per l'impianto da regalare i nodi devono seguirlo, e il
+disegno tiene insieme la decisione della voce 46 (il nodo scarica **dall'hub
+in LAN**) e una nuova (la firma la verifica **il nodo**):
+- il manifest firmato ha una voce per scheda di nodo (XIAO C3, DOIT);
+- il nodo mette il numero della sua versione nel **byte alto dei flag della
+  richiesta**, libero in quella direzione;
+- l'hub scarica il `.bin` del nodo sulla SD con manifest e firma, e a un nodo
+  indietro manda l'azione **«aggiornati»** (di notte, sopra una soglia di
+  batteria);
+- il nodo accende il WiFi, scarica da `http://<hub>/`, verifica firma ECDSA e
+  SHA-256, scrive, e conferma il firmware dopo qualche minuto sano.
+Niente HTTPS sul nodo (il DOIT è all'89 % della flash), niente fiducia nella
+LAN, niente password OTA dei nodi sull'hub. Da decidere come il nodo trova
+l'hub (mDNS o IP in una risposta) e da verificare il rollback sul C3. Viene
+**dopo** le credenziali WiFi via ESP-NOW, senza le quali un nodo che cambia
+rete non scarica niente.
+
 **Le regole del progetto di agosto che restano**, più due nuove:
 
 1. **Il nodo non si fida del numero che riceve**: clamp sempre, lato nodo.
