@@ -141,7 +141,7 @@
  .dlg{padding:18px}
  .dlg h3{margin:0 0 4px;font-size:1.1rem}
  .dlg label{display:block;font-size:.85rem;color:var(--dim);margin:14px 0 5px}
- .dlg select{width:100%;padding:9px;border-radius:10px;border:1px solid var(--bordo);
+ .dlg select,.dlg input[type=text],.dlg input[type=number]{width:100%;box-sizing:border-box;padding:9px;border-radius:10px;border:1px solid var(--bordo);
   background:var(--bg);color:var(--tx);font:inherit}
  .dlg .riga{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:.92rem}
  .dlg .riga input{width:20px;height:20px}
@@ -209,6 +209,13 @@
 <dialog id="dlgImp"><form class="dlg" method="dialog" id="formImp">
  <h3 id="impTitolo">Impostazioni</h3>
  <div class="stato" id="impStato">lettura&hellip;</div>
+ <label for="impNome">Nome</label>
+ <input type="text" id="impNome" maxlength="15" autocomplete="off" spellcheck="false">
+ <div class="aiuto" id="impNomeAiuto"></div>
+ <label for="impAlt">Altitudine del nodo, metri</label>
+ <input type="number" id="impAlt" min="-400" max="4000" step="1">
+ <div class="aiuto">Serve a riportare la pressione al livello del mare. Vuota = quella generale dell&rsquo;hub.</div>
+ <div id="impCfg">
  <label for="impInt">Ogni quanto misura</label>
  <select id="impInt">
   <option value="60">ogni minuto</option><option value="120">ogni 2 minuti</option>
@@ -233,6 +240,7 @@
  <div class="riga"><input type="checkbox" id="impAzzera"><label for="impAzzera" style="margin:0;color:var(--tx)">Azzera i contatori del nodo (risvegli, consegne, letture)</label></div>
  <div class="riga"><input type="checkbox" id="impRiavvia"><label for="impRiavvia" style="margin:0;color:var(--tx)">Riavvia il nodo appena riceve le impostazioni</label></div>
  <div class="aiuto">Un nodo a batteria, riavviato, resta raggiungibile in rete per 5 minuti.</div>
+ </div>
  <div class="bottoni">
   <button class="btn" value="annulla" type="submit">Chiudi</button>
   <button class="btn primo" id="impSalva" type="button">Salva</button>
@@ -377,7 +385,7 @@ function disegnaNodi(d){
         : '<div class="dim" style="margin-top:12px">Nessuna misura da quando l’hub si è acceso.</div>')+
       // Solo per i nodi che sanno ricevere una configurazione: l'hub lo sa
       // perche' ne hanno chiesta almeno una (n.config non e' null).
-      (n.config?'<button class="impbtn" type="button" data-imp="'+esc(n.nome)+'">Impostazioni \u203a</button>':'')+
+      '<button class="impbtn" type="button" data-imp="'+esc(n.nome)+'">Impostazioni \u203a</button>'+
       '</div>';
   }).join('');
 }
@@ -523,7 +531,12 @@ $('aggInstalla').onclick=async()=>{
 let IMP=null, impTimer=null;
 const durataTesto=s=>s<90?Math.round(s)+' secondi':s<5400?Math.round(s/60)+' minuti':Math.round(s/3600*10)/10+' ore';
 function impStato(c){
-  if(!c.noto) return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio).';
+  const alt='<br>Altitudine: '+c.altitudine_m+' m'+(c.altitudine_propria?' (sua).':' (quella generale).');
+  const rin=c.nome_nuovo?'<br><b>Rinomina in '+esc(c.nome_nuovo)+':</b> lo storico si sposta quando il nodo si presenta col nome nuovo.':'';
+  return impStato1(c)+rin+alt;
+}
+function impStato1(c){
+  if(!c.noto) return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio): qui si cambia solo l\u2019altitudine.';
   // Due tempi diversi: il nodo RICEVE al prossimo contatto, ma qui risulta
   // applicata solo quando lo DICHIARA, cioe' al contatto dopo ancora. Senza
   // dirlo, "in attesa" restava sullo schermo il doppio di quanto promesso.
@@ -534,8 +547,16 @@ function impStato(c){
 function impMostra(c){
   IMP=c;
   $('impStato').innerHTML=impStato(c);
-  if(!c.noto){ $('impSalva').disabled=true; return; }
   $('impSalva').disabled=false;
+  $('impAlt').value=c.altitudine_propria?c.altitudine_m:'';
+  $('impAlt').placeholder='generale: '+c.altitudine_generale+' m';
+  $('impNome').value=c.nome_nuovo||c.nodo;
+  $('impNome').disabled=!(c.noto&&c.sa_nome);
+  $('impNomeAiuto').textContent=(c.noto&&c.sa_nome)
+    ?'Lettere, cifre, - e _, al massimo 15. Lo storico lo segue.'
+    :'Per rinominarlo da qui serve il firmware del nodo v28.';
+  $('impCfg').hidden=!c.noto;
+  if(!c.noto) return;
   const int=$('impInt');
   if(![...int.options].some(o=>+o.value===c.intervallo_s)) int.insertAdjacentHTML('beforeend','<option value="'+c.intervallo_s+'">ogni '+c.intervallo_s+' s</option>');
   int.value=c.intervallo_s;
@@ -579,13 +600,18 @@ document.addEventListener('click',e=>{
 });
 $('impSalva').onclick=async()=>{
   if(!IMP) return;
-  const int=+$('impInt').value, ogni=+$('impOgni').value, sonno=$('impSonno').checked;
-  // Un intervallo lungo E' anche il tempo per cambiare idea: lo si dice prima.
-  const entro=sonno?ogni*int:int;
-  if(sonno && entro>=1800 && !confirm('Con queste impostazioni un cambio successivo pu\u00f2 metterci fino a '+durataTesto(entro)+' ad arrivare al nodo. Salvare?')) return;
-  const q=new URLSearchParams({nodo:IMP.nodo,intervallo:int,ogni:ogni,sonno:sonno?1:0,soglia_mv:$('impSoglia').value});
-  if($('impRiavvia').checked) q.set('riavvia','1');
-  if($('impAzzera').checked) q.set('azzera','1');
+  const q=new URLSearchParams({nodo:IMP.nodo,altitudine:$('impAlt').value.trim()});
+  if(IMP.noto){
+    const int=+$('impInt').value, ogni=+$('impOgni').value, sonno=$('impSonno').checked;
+    // Un intervallo lungo E' anche il tempo per cambiare idea: lo si dice prima.
+    const entro=sonno?ogni*int:int;
+    if(sonno && entro>=1800 && !confirm('Con queste impostazioni un cambio successivo pu\u00f2 metterci fino a '+durataTesto(entro)+' ad arrivare al nodo. Salvare?')) return;
+    q.set('intervallo',int); q.set('ogni',ogni); q.set('sonno',sonno?1:0); q.set('soglia_mv',$('impSoglia').value);
+    if($('impRiavvia').checked) q.set('riavvia','1');
+    if($('impAzzera').checked) q.set('azzera','1');
+    const nome=$('impNome').value.trim();
+    if(IMP.sa_nome&&nome&&nome!==(IMP.nome_nuovo||IMP.nodo)) q.set('nome',nome);
+  }
   $('impSalva').disabled=true;
   const r=await fetch('/api/nodi/config?'+q,{method:'POST'}).catch(()=>null);
   $('impSalva').disabled=false;

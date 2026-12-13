@@ -38,6 +38,8 @@ struct NodoCfg {
   bool     saWifi;           // sa ricevere le credenziali (v96)
   uint32_t wifiImpronta;     // delle credenziali che dichiara di avere
   uint8_t  fw;               // numero di versione dichiarato (0 = non detto)
+  bool     saNome;           // sa prendere un nome dalla risposta (nodo v28)
+  char     nomeNuovo[17];    // rinomina chiesta e non ancora vista ("" = nessuna)
 };
 
 // Dopo remote_begin(): rilegge la NVS e rimette le risposte pronte.
@@ -66,8 +68,16 @@ void nodicfg_dimentica(const uint8_t mac[6]);
 
 // Una configurazione nuova dalla UI: alza la revisione, salva, prepara la
 // risposta. I valori fuori dai limiti tornano false (e non si scrive niente).
+// nomeNuovo: nullptr = invariato; "" = annulla la rinomina in attesa; un nome
+// = chiedilo al nodo (v99). Lo storico sulla SD si sposta quando il nodo si
+// presenta col nome nuovo, non prima: nessuna riga nella cartella sbagliata.
 bool nodicfg_set(const uint8_t mac[6], uint16_t intervalloS, uint8_t ogni,
-                 uint16_t sogliaMv, bool sonno, uint16_t azioni, const char** errore);
+                 uint16_t sogliaMv, bool sonno, uint16_t azioni,
+                 const char* nomeNuovo, const char** errore);
+
+// Spostamenti di storico in coda (SD assente al momento della rinomina):
+// quanti ne restano.
+int nodicfg_spostamenti_in_coda();
 
 // I limiti, gli stessi che il nodo applica comunque per conto suo.
 static const uint16_t NODICFG_INTERVALLO_MIN = 2;
@@ -75,3 +85,7 @@ static const uint16_t NODICFG_INTERVALLO_MAX = 3600;
 static const uint8_t  NODICFG_OGNI_MAX       = 24;
 static const uint16_t NODICFG_SOGLIA_MIN     = 3000;
 static const uint16_t NODICFG_SOGLIA_MAX     = 4200;
+// Un nome di nodo: 1..15 caratteri fra lettere, cifre, '-' e '_'. Quindici e
+// non i sedici del nodo: EspNowLink ne timbra LINK_NAME_LEN - 1 nei DATA, e un
+// sedicesimo carattere farebbe arrivare un nome diverso da quello chiesto.
+static const size_t   NODICFG_NOME_MAX       = 15;

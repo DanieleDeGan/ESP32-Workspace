@@ -669,12 +669,14 @@ Un `/nav.js` generato da `ROTTE[]` fa comparire una pagina nel menu **perché è
 stata registrata** — la stessa disciplina di `/api/elenco`. Il piede statico
 resta come rete, o si sposterebbe il punto di rottura invece di toglierlo.
 
-### 35. Le pagine dettaglio si legano al nome del nodo, che può cambiare
+### 35. Le pagine dettaglio si legano al nome del nodo, che può cambiare — FATTA (hub `v99`)
 Rinominare un nodo fa scrivere al pannello «NODO NON IN ELENCO» con una
 spiegazione falsa. `param` è `char[24]`: un MAC testuale (17+1) **ci sta**, il
 blob NVS non va toccato. In alternativa una `remote_on_rename()`, che serve
 comunque alla voce 13. **Dal 2026-10-11** il rinomina dall'hub (voce 11) deve
 aggiornare queste pagine nello stesso istante in cui sposta la cartella.
+**FATTA il 2026-12-13** con `remote_on_rename()` → `pages_rinomina_nodo()`,
+per qualunque rinomina, anche quella fatta dalla pagina del nodo.
 
 ### 36. Prima dei COMMAND, la numerazione anti-doppione
 Nota da fissare *prima* di scrivere la voce 11: un comando accettato senza
@@ -737,8 +739,9 @@ applica — intervallo, N, sonno, soglia di batteria, riavvia; dalla sera
 stessa (hub `v95`, nodo `v26`) anche **azzera contatori** e **dissociati**.
 Provati sul nodo a muro; in sonno provata la richiesta sul nodo a batteria
 (`v25`); dissociati provato sul nodo a muro. **Credenziali WiFi fatte**
-(hub `v96`, nodo `v27`): cifrate, provate sul nodo a muro. Mancano nome e
-altitudine per nodo; poi l'aggiornamento dei nodi dal manifest (voce 48). Progetto e diario in
+(hub `v96`, nodo `v27`): cifrate, provate sul nodo a muro. **Nome e
+altitudine per nodo fatti il 2026-12-13** (hub `v99`, nodo `v28`, passo 5).
+Manca l'aggiornamento dei nodi dal manifest (voce 48). Progetto e diario in
 `docs/Stazione-Meteo.md`, Fase 7.
 **Il meccanismo**: niente finestra fissa. Ogni N risvegli il nodo, dopo il DATA,
 manda una **richiesta** (`LINK_MSG_CONFIG_REQ`, tipo nuovo, struct invariata);
@@ -774,7 +777,7 @@ voce vale solo se torna in servizio — o come formato da riusare per la voce 3.
 **Attenzione**: se si fanno, la dashboard va adeguata **con fallback**, perché
 deve continuare a funzionare su un nodo che non espone ancora le rotte nuove.
 
-### 13. Spostare la cartella su SD quando un nodo cambia nome
+### 13. Spostare la cartella su SD quando un nodo cambia nome — FATTA (hub `v99`, 2026-12-13)
 **Cosa**: oggi rinominare un nodo crea una cartella nuova e lo storico vecchio
 resta in quella vecchia — visibile solo digitando l'URL a mano.
 **Stato**: scelta consapevole, non svista (le cartelle vecchie restano come
@@ -789,6 +792,9 @@ partito dall'hub entrambi i casi hanno una risposta — fusione giorno per giorn
 spostamento in coda in NVS fino al prossimo montaggio — e il momento giusto è
 noto: all'arrivo del primo DATA di quel MAC col nome nuovo, **prima** di
 loggarlo. Dettagli nella revisione della Fase 7.
+**FATTA il 2026-12-13** come scritto qui sopra, solo per le rinomine chieste
+dall'hub; provata sul nodo a muro (andata e ritorno). Fusione e coda scritte ma
+non ancora provate su hardware.
 
 ### 14. Il partitore della batteria (hardware) — FATTA (2026-09-09, nodo `v19`)
 

@@ -3,6 +3,8 @@
 #include <SD.h>
 #include <Preferences.h>
 #include <ctype.h>
+#include <vector>
+#include <esp_task_wdt.h>   // sd_node_dir_move(): una fusione lunga non deve far scattare il watchdog
 
 // Pin dedicati per l'HW-125 (vedi tabella nel piano): SCK/MISO/MOSI/CS
 // passati ESPLICITAMENTE a SPI.begin()+SD.begin(), per non dipendere dai
@@ -452,6 +454,136 @@ bool sd_log_remote(const char* nodeName, const char* mac, time_t ts,
     return false;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------
+//  Spostamento dello storico di un nodo rinominato (v99)
+// ---------------------------------------------------------------------
+// Una riga, senza \r\n. -1 a fine file. Righe piu' lunghe di cap si
+// troncano: nei nostri CSV non ce ne sono (le piu' lunghe, del riepilogo,
+// stanno sotto i 200 caratteri).
+static int rigaLeggi(File& f, char* buf, size_t cap) {
+  if (!f.available()) return -1;
+  size_t n = 0;
+  while (f.available()) {
+    const int c = f.read();
+    if (c < 0 || c == '\n') break;
+    if (c == '\r') continue;
+    if (n < cap - 1) buf[n++] = (char)c;
+  }
+  buf[n] = '\0';
+  return (int)n;
+}
+
+// L'ordine di due righe: nel CSV di un giorno conta ts_unix (2a colonna),
+// nel riepilogo la data (1a colonna, ISO: basta il confronto fra stringhe).
+static int rigaConfronta(const char* a, const char* b, bool riep) {
+  if (riep) return strncmp(a, b, 10);
+  const char* ca = strchr(a, ',');
+  const char* cb = strchr(b, ',');
+  const unsigned long ta = ca ? strtoul(ca + 1, nullptr, 10) : 0;
+  const unsigned long tb = cb ? strtoul(cb + 1, nullptr, 10) : 0;
+  return ta < tb ? -1 : (ta > tb ? 1 : 0);
+}
+
+static bool rigaIntestazione(const char* l) { return l[0] && !isdigit((unsigned char)l[0]); }
+
+// Fonde pDa dentro pA passando da un file temporaneo: gli originali si
+// toccano solo quando il nuovo e' scritto per intero.
+static bool fondiFile(const char* pDa, const char* pA, bool riep) {
+  char tmp[80];
+  snprintf(tmp, sizeof(tmp), "%s.tmp", pA);
+  File fa = SD.open(pDa, FILE_READ);
+  File fb = SD.open(pA, FILE_READ);
+  File out = SD.open(tmp, FILE_WRITE);
+  if (!fa || !fb || !out) {
+    if (fa) fa.close();
+    if (fb) fb.close();
+    if (out) out.close();
+    SD.remove(tmp);
+    return false;
+  }
+  char la[256], lb[256];
+  int na = rigaLeggi(fa, la, sizeof(la));
+  int nb = rigaLeggi(fb, lb, sizeof(lb));
+  bool ok = true, intestata = false;
+  // Una intestazione sola, quella della destinazione se ce l'ha.
+  if (nb > 0 && rigaIntestazione(lb)) { ok = out.println(lb) > 0; intestata = true; nb = rigaLeggi(fb, lb, sizeof(lb)); }
+  if (na > 0 && rigaIntestazione(la)) {
+    if (!intestata) ok = out.println(la) > 0;
+    na = rigaLeggi(fa, la, sizeof(la));
+  }
+  while (ok && (na >= 0 || nb >= 0)) {
+    if (na == 0) { na = rigaLeggi(fa, la, sizeof(la)); continue; }   // righe vuote: via
+    if (nb == 0) { nb = rigaLeggi(fb, lb, sizeof(lb)); continue; }
+    const int c = (na < 0) ? 1 : (nb < 0) ? -1 : rigaConfronta(la, lb, riep);
+    if (c <= 0) {
+      ok = out.println(la) > 0;
+      if (riep && c == 0) nb = rigaLeggi(fb, lb, sizeof(lb));   // stesso giorno: vince la vecchia
+      na = rigaLeggi(fa, la, sizeof(la));
+    } else {
+      ok = out.println(lb) > 0;
+      nb = rigaLeggi(fb, lb, sizeof(lb));
+    }
+  }
+  fa.close();
+  fb.close();
+  out.close();
+  if (!ok) { SD.remove(tmp); return false; }
+  if (!SD.remove(pA) || !SD.rename(tmp, pA)) return false;
+  SD.remove(pDa);
+  return true;
+}
+
+bool sd_node_dir_move(const char* da, const char* a, uint16_t* fusi) {
+  if (fusi) *fusi = 0;
+  if (!s_mounted) return false;
+  char dDa[20], dA[20];
+  if (!sd_node_dir_name(da, dDa, sizeof(dDa)) || !sd_node_dir_name(a, dA, sizeof(dA))) return false;
+  if (strcmp(dDa, dA) == 0) return true;
+
+  char pDa[48], pA[48];
+  snprintf(pDa, sizeof(pDa), "%s/%s", SD_NODI_DIR, dDa);
+  snprintf(pA, sizeof(pA), "%s/%s", SD_NODI_DIR, dA);
+  if (!SD.exists(pDa)) return true;                 // niente storico: niente da spostare
+  if (!SD.exists(pA)) {
+    if (SD.rename(pDa, pA)) return true;
+    strlcpy(s_lastError, "spostamento della cartella del nodo fallito", sizeof(s_lastError));
+    return false;
+  }
+
+  // Prima l'elenco, poi gli spostamenti: non si rinomina dentro una cartella
+  // mentre la si sta scorrendo.
+  std::vector<String> nomi;
+  File d = SD.open(pDa);
+  if (!d) return false;
+  for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+    if (!f.isDirectory()) {
+      String n = f.name();
+      const int slash = n.lastIndexOf('/');
+      if (slash >= 0) n = n.substring(slash + 1);
+      nomi.push_back(n);
+    }
+    f.close();
+  }
+  d.close();
+
+  bool ok = true;
+  for (const String& n : nomi) {
+    // Un giorno da fondere sono decine di kB letti a byte: con tanti giorni
+    // in comune si va oltre il minuto del watchdog del loop.
+    if (esp_task_wdt_status(NULL) == ESP_OK) esp_task_wdt_reset();
+    char src[80], dst[80];
+    snprintf(src, sizeof(src), "%s/%s", pDa, n.c_str());
+    snprintf(dst, sizeof(dst), "%s/%s", pA, n.c_str());
+    if (!SD.exists(dst)) { if (!SD.rename(src, dst)) ok = false; continue; }
+    if (!n.endsWith(".csv")) continue;              // file sconosciuto: resta dov'e'
+    if (fondiFile(src, dst, n == SD_RIEP_FILE)) { if (fusi) (*fusi)++; }
+    else ok = false;
+  }
+  if (ok) SD.rmdir(pDa);                            // fallisce se resta un file sconosciuto: va bene
+  else strlcpy(s_lastError, "fusione dello storico incompleta: restano file nella cartella vecchia", sizeof(s_lastError));
+  return ok;
 }
 
 int sd_list_remote_days(const char* nodeName, sd_date_cb_t cb, void* arg, int maxItems) {

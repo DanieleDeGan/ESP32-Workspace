@@ -215,7 +215,12 @@
 // v98 (2026-12-12) — /nodi serve SEMPRE la pagina dei nodi del firmware:
 // con una dashboard sulla card "/" non la mostrava, e con lei la finestra
 // delle impostazioni della v97.
-static const char FW_VERSION[] = "v98";
+// v99 (2026-12-13) — Fase 7 passo 5: RINOMINA di un nodo dall'hub con lo
+//       storico che lo segue (il nome viaggia nella risposta, LINK_CFG_NOME;
+//       la cartella su SD si sposta al primo DATA col nome nuovo, prima di
+//       loggarlo; se esiste gia' si fonde; senza SD resta in coda in NVS) e
+//       ALTITUDINE PER NODO (chiave NVS "a"+MAC, vuota = la generale).
+static const char FW_VERSION[] = "v99";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

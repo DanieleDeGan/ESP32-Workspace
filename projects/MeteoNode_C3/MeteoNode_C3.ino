@@ -99,6 +99,10 @@
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v28 2026-12-13  prende il NOME dall'hub (LINK_CFG_NOME nella risposta,
+//                   dichiarato con LINK_CFG_SA_NOME): l'hub sposta lo
+//                   storico sulla SD quando vede il primo DATA col nome
+//                   nuovo. Sveglio, il nome cambia subito (Link_SetSelfName)
 //   v27 2026-12-12  le credenziali del WiFi stanno in NVS (seminate da
 //                   secrets.h, con la copia precedente come riserva) e
 //                   l'hub le puo' mandare via ESP-NOW, cifrate: la
@@ -212,7 +216,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v27";
+static const char FW_VERSION[] = "v28";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -1201,7 +1205,7 @@ static void configStato(link_message_t& stato) {
   stato.seq        = s_cfgRev;
   stato.value[0]   = (float)s_intervalloS;
   stato.value[1]   = (float)s_cfgOgni;
-  stato.battery_mv = (s_sleepOn ? LINK_CFG_SONNO : 0) | LINK_CFG_SA_DISSOCIARSI;
+  stato.battery_mv = (s_sleepOn ? LINK_CFG_SONNO : 0) | LINK_CFG_SA_DISSOCIARSI | LINK_CFG_SA_NOME;
   // v27: l'impronta delle credenziali WiFi e il numero di versione, nel name
   // della richiesta (contratto in EspNowLink.h). Accende LINK_CFG_SA_WIFI.
   Link_CfgReqSetExt(&stato, wcfg_impronta(), (uint8_t)atoi(FW_VERSION + 1));
@@ -1253,6 +1257,21 @@ static void configApplica(const link_message_t& r) {
   uint32_t soglia = isfinite(r.value[2]) ? (uint32_t)r.value[2] : 0;
   if (soglia && (soglia < CFG_SOGLIA_MIN || soglia > CFG_SOGLIA_MAX)) soglia = s_cfgSogliaMv;
   const bool sonno = (r.battery_mv & LINK_CFG_SONNO) != 0;
+
+  // Il nome (v28) PRIMA della revisione: se il nodo si riavviasse fra le due
+  // scritture, la revisione gia' applicata non lo riproporrebbe piu'. Un nome
+  // che non passa nomeValido() si ignora: l'hub vedra' arrivare il vecchio e
+  // la rinomina restera' "in attesa" sulla sua pagina, che e' la verita'.
+  if (r.battery_mv & LINK_CFG_NOME) {
+    char nome[LINK_NAME_LEN + 1] = {0};
+    memcpy(nome, r.name, LINK_NAME_LEN);
+    if (app_set_nome(nome)) {
+      Link_SetSelfName(nodeName());
+      Serial.printf("[config] nome dall'hub: \"%s\"\n", nodeName());
+    } else {
+      Serial.printf("[config] nome dall'hub NON valido, ignorato: \"%s\"\n", nome);
+    }
+  }
 
   Preferences p;
   if (p.begin("meteonode", false)) {

@@ -163,6 +163,14 @@ bool Link_Init(link_node_type_t self_type, const char *self_name);
 bool Link_InitEx(link_node_type_t self_type, const char *self_name, uint8_t channel);
 
 /**
+ * Cambia il nome con cui questo dispositivo si presenta (HELLO, DATA,
+ * WELCOME), senza rifare l'init. Serve al nodo che riceve un nome nuovo
+ * dall'hub (LINK_CFG_NOME) mentre e' sveglio: senza, i DATA continuerebbero
+ * col nome vecchio fino al prossimo riavvio. Troncato a LINK_NAME_LEN - 1.
+ */
+void Link_SetSelfName(const char *self_name);
+
+/**
  * Cambia il canale radio DOPO l'init, e riallinea tutti i peer gia'
  * registrati. Ritorna false se il canale non e' valido (1..13) o se la radio
  * lo rifiuta.
@@ -370,6 +378,10 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
  *    battery_mv = flag di stato + AZIONI, che valgono una volta sola: il nodo
  *                 applica solo una revisione PIU' ALTA della sua, quindi una
  *                 risposta ripetuta non riavvia due volte
+ *    name       = il nome da adottare, solo se battery_mv ha LINK_CFG_NOME
+ *                 (e il nodo ha dichiarato LINK_CFG_SA_NOME). L'hub lo chiede
+ *                 per spostare lo storico: lo sposta quando vede arrivare
+ *                 un DATA di quel MAC col nome nuovo
  *  Il nodo non si fida dei numeri: li riporta sempre dentro i suoi limiti.
  *
  *  Il byte basso di battery_mv e' STATO (o capacita', solo nella richiesta),
@@ -385,6 +397,12 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
 #define LINK_CFG_AZ_DISSOCIATI 0x0400u   /* azione: conferma, dimentica l'hub e riavviati */
 #define LINK_CFG_SA_WIFI       0x0004u   /* capacita' (richiesta): sa ricevere le
                                             credenziali, e in name c'e' l'estensione */
+#define LINK_CFG_SA_NOME       0x0008u   /* capacita' (richiesta): sa prendere un nome
+                                            dalla risposta (passo 5, 2026-12-13) */
+#define LINK_CFG_NOME          0x0010u   /* stato (risposta): in name c'e' il nome da
+                                            adottare. Piu' di LINK_NAME_LEN - 1 = 15
+                                            caratteri non arrivano interi nei DATA:
+                                            l'hub non ne chiede di piu' lunghi */
 
 /* -------------------------------------------------------------------------
  *  LE CREDENZIALI DEL WIFI (2026-12-12, link_wifi.cpp)

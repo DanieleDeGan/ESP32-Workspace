@@ -49,6 +49,8 @@ alla radice; per le trappole hardware gia' pagate `docs/Trappole-Hardware.md`.
 | `Link_CfgReqSetExt(req, impronta, fw)` / `Link_CfgReqGetExt(…)` | l'**estensione** della `CONFIG_REQ`: impronta e versione nel campo `name`, con `LINK_CFG_SA_WIFI` |
 | `Link_Hub_SetWifi(ssid, pass)` / `Link_Hub_SendWifiIfNeeded(mac, req)` | hub: le credenziali da distribuire; il task dell'auto-risposta le manda da solo, la seconda serve al ripiego dal `loop()` |
 | `Link_Node_TakeWifi(ssid, pass)` | nodo: le credenziali arrivate, decifrate e col tag verificato |
+| `Link_SetSelfName(nome)` | cambia il nome con cui ci si presenta (HELLO/DATA) senza rifare l'init: il nodo che riceve un nome dall'hub (`LINK_CFG_NOME`, 2026-12-13) |
+| `LINK_CFG_SA_NOME` / `LINK_CFG_NOME` | (2026-12-13) richiesta: il nodo sa prendere un nome; risposta: in `name` c'è il nome da adottare, max 15 caratteri (`LINK_NAME_LEN - 1` arrivano nei DATA) |
 | `LINK_CFG_SONNO`, `LINK_CFG_SA_DISSOCIARSI`, `LINK_CFG_SA_WIFI`, `LINK_CFG_AZ_RIAVVIA` / `_AZZERA` / `_DISSOCIATI` | i flag del **contratto della configurazione** (2026-12-12, commento in `EspNowLink.h`): cosa significa ogni campo di `CONFIG_REQ` e della risposta. Sta qui perché hub e nodi lo leggano uguale; la libreria interpreta solo `LINK_CFG_SA_WIFI` (dice dove sta l'impronta), gli altri sono dell'app |
 
 

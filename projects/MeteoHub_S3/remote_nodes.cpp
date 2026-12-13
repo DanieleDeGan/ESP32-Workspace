@@ -81,6 +81,7 @@ static bool       s_pairing = false;
 // volta sola, invece di farlo dentro il ciclo sui peer.
 static bool       s_dirty   = false;
 static remote_data_cb_t s_dataCb = nullptr;
+static remote_rename_cb_t s_renameCb = nullptr;
 static uint32_t   s_pairingFineMs = 0;
 
 // ---------------------------------------------------------------------
@@ -193,6 +194,8 @@ static float s_altitudeM = ALT_DEFAULT_M;
 // Definita in fondo, insieme al resto della gestione dell'altitudine; qui
 // serve solo il prototipo, perche' remote_begin() la chiama e sta prima.
 static void altCarica();
+static float altNodoCarica(const uint8_t mac[6]);
+static float altDi(const RemoteNode* r);
 
 static void histReset(int idx) {
   if (idx < 0 || idx >= REMOTE_MAX_NODES) return;
@@ -295,7 +298,7 @@ static void forecastUpdate(int idx) {
 
   histPush(idx, r->ultimoTs, pNow);
   r->storicoSlot = (uint8_t)s_hist[idx].count;
-  r->pressSeaHpa = forecast_sea_level_hpa(pNow, s_altitudeM);
+  r->pressSeaHpa = forecast_sea_level_hpa(pNow, altDi(r));
 
   const float pAllora = histLookup(idx, r->ultimoTs - (time_t)TREND_WINDOW_S, TREND_TOLL_S);
   if (!pressPlausibile(pAllora)) {
@@ -313,8 +316,8 @@ static void forecastUpdate(int idx) {
   // ciascun capo lo scarto della SUA ora, non lo stesso numero due volte. Fra
   // le 14 e le 17, per dire, il ciclo scende da solo di mezzo hPa, e senza
   // questa riga quel mezzo hPa diventava "il tempo peggiora".
-  r->delta3h = (forecast_sea_level_hpa(pNow,    s_altitudeM) - mareaHpa(r->ultimoTs))
-             - (forecast_sea_level_hpa(pAllora, s_altitudeM)
+  r->delta3h = (forecast_sea_level_hpa(pNow,    altDi(r)) - mareaHpa(r->ultimoTs))
+             - (forecast_sea_level_hpa(pAllora, altDi(r))
                 - mareaHpa(r->ultimoTs - (time_t)TREND_WINDOW_S));
   r->trend   = (uint8_t)forecast_classify_hyst(r->delta3h, (forecast_trend_t)r->trend);
 }
@@ -339,6 +342,7 @@ static RemoteNode* trovaOCrea(const uint8_t mac[6]) {
   r->pressSeaHpa = NAN;
   r->delta3h     = NAN;
   r->trend       = (uint8_t)TREND_IGNOTO;
+  r->altitudineM = altNodoCarica(mac);   // NAN se non ne ha una sua
   histReset(idx);
   return r;
 }
@@ -445,6 +449,12 @@ static void aggiornaDaLibreria() {
     if (r->tipo != (uint8_t)tipo || strncmp(r->nome, nome, sizeof(r->nome) - 1) != 0) {
       if (r->hasData) {
         Serial.printf("[ESP-NOW] il nodo %s ora si presenta come %s\n", r->nome, nome);
+      }
+      // Il nome e' cambiato su un nodo gia' noto: chi ascolta (nodi_config,
+      // v99) sposta lo storico ADESSO, prima che questo DATA venga loggato.
+      // Un nome vuoto non e' un nome: e' un peer non ancora presentato.
+      if (s_renameCb && r->nome[0] && nome[0] && strncmp(r->nome, nome, sizeof(r->nome) - 1) != 0) {
+        s_renameCb(r->mac, r->nome, nome);
       }
       s_dirty = true;
     }
@@ -592,6 +602,7 @@ bool remote_ready() { return s_ready; }
 bool remote_auto_risposta() { return s_autoRisposta; }
 
 void remote_on_data(remote_data_cb_t cb) { s_dataCb = cb; }
+void remote_on_rename(remote_rename_cb_t cb) { s_renameCb = cb; }
 
 void remote_loop() {
   if (!s_ready) return;
@@ -759,6 +770,7 @@ bool remote_forget(const uint8_t mac[6]) {
     histReset(s_count);
     break;
   }
+  remote_set_node_altitude_m(mac, NAN);   // la sua altitudine se ne va con lui
 
   nvsSalva();
   return true;
@@ -813,9 +825,53 @@ bool remote_set_altitude_m(float m) {
   // cambiato). Il TREND non cambia: e' una differenza.
   for (int i = 0; i < s_count; i++) {
     if (pressPlausibile(s_nodi[i].value[2])) {
-      s_nodi[i].pressSeaHpa = forecast_sea_level_hpa(s_nodi[i].value[2], s_altitudeM);
+      s_nodi[i].pressSeaHpa = forecast_sea_level_hpa(s_nodi[i].value[2], altDi(&s_nodi[i]));
     }
   }
+  return true;
+}
+
+// --- altitudine PER NODO (v99) ------------------------------------------
+// "a" + 12 cifre del MAC = 13 caratteri, sotto i 15 della NVS.
+static void altChiave(const uint8_t mac[6], char out[14]) {
+  snprintf(out, 14, "a%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+static float altNodoCarica(const uint8_t mac[6]) {
+  char k[14];
+  altChiave(mac, k);
+  Preferences p;
+  if (!p.begin(NVS_NS, true)) return NAN;
+  const float v = p.isKey(k) ? p.getFloat(k, NAN) : NAN;
+  p.end();
+  return (v >= ALT_MIN_M && v <= ALT_MAX_M) ? v : NAN;
+}
+
+static float altDi(const RemoteNode* r) {
+  return (r && !isnan(r->altitudineM)) ? r->altitudineM : s_altitudeM;
+}
+
+float remote_node_altitude_m(const RemoteNode* n) { return altDi(n); }
+
+bool remote_set_node_altitude_m(const uint8_t mac[6], float m) {
+  if (mac == nullptr) return false;
+  if (!isnan(m) && (m < ALT_MIN_M || m > ALT_MAX_M)) return false;
+  RemoteNode* r = nullptr;
+  for (int i = 0; i < s_count; i++) {
+    if (memcmp(s_nodi[i].mac, mac, 6) == 0) { r = &s_nodi[i]; break; }
+  }
+  char k[14];
+  altChiave(mac, k);
+  Preferences p;
+  if (p.begin(NVS_NS, false)) {
+    if (isnan(m)) { if (p.isKey(k)) p.remove(k); }
+    else if (!(p.isKey(k) && fabsf(p.getFloat(k, NAN) - m) < 0.01f)) p.putFloat(k, m);
+    p.end();
+  }
+  if (r == nullptr) return isnan(m);   // dimenticato: basta aver tolto la chiave
+  r->altitudineM = m;
+  // Come per quella generale: il numero in pagina cambia subito.
+  if (pressPlausibile(r->value[2])) r->pressSeaHpa = forecast_sea_level_hpa(r->value[2], altDi(r));
   return true;
 }
 

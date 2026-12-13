@@ -320,6 +320,20 @@ bool pages_fissa(uint8_t i)
   return true;
 }
 
+int pages_rinomina_nodo(const char* vecchio, const char* nuovo)
+{
+  if (!vecchio || !nuovo || !vecchio[0] || !nuovo[0]) return 0;
+  int n = 0;
+  for (uint8_t i = 0; i < PAGES_MAX; i++)
+  {
+    if (!s_pag[i].usato || s_pag[i].tipo != PT_DETTAGLIO) continue;
+    if (strcmp(s_pag[i].param, vecchio) != 0) continue;
+    strlcpy(s_pag[i].param, nuovo, sizeof(s_pag[i].param));
+    n++;
+  }
+  return n;
+}
+
 int pages_add(uint8_t tipo, const char* param)
 {
   if (tipo >= PT_COUNT) return -1;

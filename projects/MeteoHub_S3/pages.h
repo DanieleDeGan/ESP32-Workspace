@@ -168,4 +168,9 @@ int  pages_add(uint8_t tipo, const char* param);   // -1 se non c'e' posto
 bool pages_remove(uint8_t i);
 
 void pages_save();       // scrive in NVS: SOLO su conferma dell'utente
+
+// Un nodo rinominato dall'hub (v99): le pagine DETTAGLIO col nome vecchio
+// passano al nuovo, o il pannello scriverebbe "NODO NON IN ELENCO". Ritorna
+// quante ne ha cambiate; il chiamante salva (pages_save) se sono piu' di zero.
+int  pages_rinomina_nodo(const char* vecchio, const char* nuovo);
 const char* pages_tipo_nome(uint8_t tipo);

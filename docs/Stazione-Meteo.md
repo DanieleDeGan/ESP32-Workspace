@@ -3302,6 +3302,50 @@ l'hub (mDNS o IP in una risposta) e da verificare il rollback sul C3. Viene
 nodo `v27` — senza le quali un nodo che cambia rete non scarica niente. Il
 numero di versione del nodo viaggia già nella richiesta (`name[4]`).
 
+**Passo 5 FATTO il 2026-12-13** (hub `v99`, nodo `v28`, `EspNowLink` con
+`Link_SetSelfName()`): rinomina dall'hub con lo storico che segue, e
+altitudine per nodo.
+- **Il nome viaggia nella risposta**: nel `name` del COMMAND, segnalato da
+  `LINK_CFG_NOME`; il nodo dichiara di saperlo prendere con
+  `LINK_CFG_SA_NOME`, e la UI offre il campo solo a lui. **Quindici
+  caratteri, non sedici**: la libreria ne timbra `LINK_NAME_LEN - 1` nei DATA,
+  e un sedicesimo farebbe arrivare un nome diverso da quello chiesto — la
+  rinomina resterebbe «in attesa» per sempre. Il nodo scrive il nome in NVS
+  **prima** della revisione, e da sveglio lo usa subito.
+- **La cartella si sposta nel momento previsto dalla revisione**: quando un MAC
+  noto si presenta col nome che l'hub gli ha chiesto (`remote_on_rename()`,
+  chiamata da `remote_nodes` prima di passare il DATA al log). Se il nodo si
+  rinomina da solo, dalla sua pagina, lo storico **non** si sposta (potrebbe
+  essere il nome di un altro nodo): resta una riga nel diario. Le pagine
+  DETTAGLIO del pannello (voce 35) seguono il nome in entrambi i casi.
+- **Destinazione già esistente**: si fonde file per file. Un giorno da una
+  parte sola si sposta; uno da entrambe si riscrive con una fusione a due vie
+  per `ts_unix` (i file sono già ordinati: memoria costante), passando da un
+  `.tmp` — gli originali si toccano solo a file nuovo scritto. Nel
+  riepilogo, a parità di giorno vince la riga della cartella vecchia.
+- **SD assente**: lo spostamento resta in una coda in NVS (`nodicfg/spost`,
+  quattro posti) e si riprova ogni 30 s; A→B poi B→C porta tutto in C.
+- **Rifiutato** un nome usato da un altro nodo, o che un altro nodo sta per
+  prendere: scriverebbero nella stessa cartella.
+- **Altitudine per nodo**: una chiave NVS per nodo (`envnodi/a<MAC>`), fuori
+  dal blob del registro (niente migrazione). Vuota = la generale. Si imposta
+  con `POST /api/nodi/config?nodo=…&altitudine=…`, che per questo campo vale
+  anche per i nodi senza configurazione remota, e la pressione al mare in
+  pagina cambia subito. Si presta anche a tarare lo scarto di 1,265 hPa fra i
+  due BMP280 (8 m = 1 hPa).
+- **Provato la mattina stessa sul nodo a muro**: rinomina chiesta alle
+  07:44:40, ricevuta alla richiesta delle 07:49, e alle 07:54:00 il DATA col
+  nome `MuroProva` ha spostato `/nodi/MeteoEsp32` (109 giorni, un rename della
+  cartella) **prima** di essere scritto. Ritorno a `MeteoEsp32` alle 08:04:00,
+  identico. Il file del giorno ha le righe 07:44-08:04 di fila, `seq` 1-5,
+  0 persi. Il nome del nodo a batteria è stato rifiutato («un altro nodo si
+  chiama già così»). Altitudine 37 m al nodo a muro: pressione al mare da
+  1019,61 a 1020,57 hPa (+0,96, il conto dice +0,95), poi tolta.
+- **Nodo a batteria a `v28`** con `riavvia` + OTA alle 08:12; alle 08:22 di
+  nuovo in deep sleep con la richiesta in sonno regolare.
+- **Non provati**: la fusione (destinazione esistente) e la coda a SD assente.
+  Il codice c'è; servirebbe una card di prova.
+
 **Le regole del progetto di agosto che restano**, più due nuove:
 
 1. **Il nodo non si fida del numero che riceve**: clamp sempre, lato nodo.
@@ -3361,7 +3405,8 @@ porta già una parte (intervallo, N, revisione, batteria), ma non firmware,
    minuti»*, poi *«applicata alle 14:32»*).
 4. Nodo: applicazione dei valori, revisione in NVS, sveglio/sonno con la soglia
    di batteria, le tre azioni.
-5. Hub: rinomina con spostamento degli storici, altitudine per nodo.
+5. Hub: rinomina con spostamento degli storici, altitudine per nodo. **FATTO
+   il 2026-12-13** (hub `v99`, nodo `v28`).
 6. Più avanti, se servono: fasce orarie e risparmio automatico, solo sull'hub.
 
 ### Fase 8 — l'orologio senza internet (idea del 2026-08-25, nulla di fatto)

@@ -339,6 +339,13 @@ La richiesta porta i valori in vigore (contratto in `EspNowLink.h`).
   in RAM la latenza della richiesta precedente si perdeva a ogni risveglio e
   il nodo a batteria mandava sempre «0 = mai».
 
+**Il nome dall'hub (`v28`, 2026-12-13)**: la richiesta dichiara anche
+`LINK_CFG_SA_NOME`; una risposta con `LINK_CFG_NOME` porta il nome nel campo
+`name`. `configApplica()` lo passa ad `app_set_nome()` (stessa validazione
+della pagina) **prima** di scrivere la revisione, poi `Link_SetSelfName()`:
+sveglio, il DATA successivo ha già il nome nuovo. È l'hub a spostare lo
+storico sulla sua SD, al primo DATA col nome nuovo.
+
 ## Le credenziali del WiFi in NVS, e dall'hub (da `v27`, 2026-12-12)
 
 **Il nodo non legge più `WIFI_SSID`/`WIFI_PASSWORD` direttamente**: stanno in

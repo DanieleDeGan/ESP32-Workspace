@@ -115,6 +115,24 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   riavvio dell'hub la si reimpara alla prima richiesta del nodo, e prima di
   quella la dissociazione è rifiutata (409) e il Dimentica toglie subito.
   `POST /api/nodi/config` accetta anche `azzera=1` e `dissocia=1`.
+- **Rinomina e altitudine per nodo** (`v99`, 2026-12-13, Fase 7 passo 5):
+  `POST /api/nodi/config?nome=` (1-15 caratteri `[A-Za-z0-9_-]`, solo a un
+  nodo con `sa_nome`; il nome attuale annulla) mette il nome in
+  `NodoCfg.nomeNuovo` (NVS `nodicfg/n<MAC>`) e nella risposta
+  (`LINK_CFG_NOME`). Lo storico si sposta in `suRinomina()`, registrata con
+  `remote_on_rename()`: `remote_nodes` la chiama quando un MAC noto si
+  presenta con un nome diverso, **prima** di passare il DATA a
+  `onDatoNodo()` — così la prima riga col nome nuovo va già nella cartella
+  nuova. Solo se il nome è quello chiesto (`sd_node_dir_move()`: rename della
+  cartella, o fusione a due vie per `ts_unix` se la destinazione esiste);
+  le pagine DETTAGLIO seguono sempre (`pages_rinomina_nodo()`). Con la SD
+  assente lo spostamento resta in coda (`nodicfg/spost`, 4 posti, riprova
+  ogni 30 s). Eventi nel diario: `nodo_rinominato`, `storico_spostato`,
+  `storico_non_spostato`. **Altitudine**: `RemoteNode.altitudineM` (NAN = la
+  generale), chiave `envnodi/a<MAC>`, `remote_set_node_altitude_m()`; dalla
+  UI con `altitudine=` sulla stessa rotta, che per questo campo accetta
+  anche i nodi senza configurazione remota (vuoto = generale). La finestra
+  «Impostazioni» di `/nodi` e di `casa.html` c'è ora per **ogni** nodo.
 - **Le richieste di configurazione dei nodi** (`v92`, 2026-12-12, passo 1
   della Fase 7): `remote_loop()`, subito dopo `Link_Hub_Poll()`, preleva una
   `CONFIG_REQ` per giro e risponde con un COMMAND «niente» (stessa revisione),

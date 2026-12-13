@@ -459,6 +459,8 @@ static void handleApiNodi() {
     // lo storico non arriva a tre ore, e storico_slot dice quanto manca -
     // senza quel numero, "non ancora noto" e "guasto" si somigliano troppo.
     json += "\"press_sea\":";  appendJsonFloat(json, r.pressSeaHpa, 2); json += ',';
+    // Quella usata per press_sea (v99): la sua, o la generale.
+    json += "\"altitudine_m\":" + String(remote_node_altitude_m(&r), 0) + ",";
     json += "\"delta_3h\":";   appendJsonFloat(json, r.delta3h, 2);     json += ',';
     json += "\"trend\":";      appendJsonString(json, remote_trend_label(r.trend)); json += ',';
     json += "\"previsione\":"; appendJsonString(json, remote_forecast_text(&r));    json += ',';
@@ -1158,7 +1160,7 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
  dialog::backdrop{background:rgba(0,0,0,.6)}
  dialog h3{margin-bottom:.4rem}
  dialog label{display:block;font-size:.82rem;color:#aaa;margin:.8rem 0 .3rem}
- dialog select{width:100%;padding:.45rem;border-radius:6px;border:1px solid #444;background:#161616;color:#eee}
+ dialog select,dialog input[type=text],dialog input[type=number]{width:100%;box-sizing:border-box;padding:.45rem;border-radius:6px;border:1px solid #444;background:#161616;color:#eee}
  dialog .ck{display:flex;gap:.5rem;align-items:center;margin-top:.7rem;font-size:.9rem;color:#eee}
  dialog .stato{background:#161616;border-radius:8px;padding:.6rem .7rem;font-size:.85rem;line-height:1.5}
  dialog .bott{display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem}
@@ -1170,6 +1172,13 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
 <dialog id="dimp">
  <h3 id="imptit">Impostazioni</h3>
  <div class="stato" id="impst">lettura...</div>
+ <label for="impnome">Nome</label>
+ <input type="text" id="impnome" maxlength="15" autocomplete="off" spellcheck="false">
+ <p class="muted" id="impnomenota"></p>
+ <label for="impalt">Altitudine del nodo, metri</label>
+ <input type="number" id="impalt" min="-400" max="4000" step="1">
+ <p class="muted">Serve a riportare la pressione al livello del mare. Vuota = quella generale della pagina.</p>
+ <div id="impcfg">
  <label for="impint">Ogni quanto misura</label>
  <select id="impint"><option value="60">ogni minuto</option><option value="120">ogni 2 minuti</option>
   <option value="300">ogni 5 minuti</option><option value="600">ogni 10 minuti</option>
@@ -1184,6 +1193,7 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
    <option value="3700">3,70 V</option><option value="3800">3,80 V</option></select></div>
  <div class="ck"><input type="checkbox" id="impazz"><span>Azzera i contatori del nodo</span></div>
  <div class="ck"><input type="checkbox" id="imprav"><span>Riavvia il nodo (a batteria: 5 minuti raggiungibile in WiFi)</span></div>
+ </div>
  <p class="muted warn" id="impavv"></p>
  <div class="bott"><button class="off" id="impchiudi">Chiudi</button><button id="impsalva">Salva</button></div>
 </dialog>
@@ -1275,7 +1285,7 @@ function render(d){
    &middot; batteria: ${n.batteria_mv?(n.batteria_mv/1000).toFixed(2)+' V':'non misurata'}</p>
   <p class="muted">pacchetti ${n.pacchetti} &middot; persi ${n.persi} &middot; riavvii ${n.riavvii}
    &middot; seq ${n.seq} &middot; <code>${n.mac}</code></p>
-  ${n.config?`<button class="imp" data-imp="${esc(n.nome)}">Impostazioni</button>`:''}
+  <button class="imp" data-imp="${esc(n.nome)}">Impostazioni</button>
   <button class="reg" data-nodo="${esc(n.nome)}" data-box="g-${n.mac.replace(/:/g,'')}">Registri su SD</button>
   <button class="dim" data-mac="${n.mac}">Dimentica questo nodo</button>
   <div class="giorni" id="g-${n.mac.replace(/:/g,'')}"></div>
@@ -1303,7 +1313,8 @@ const WIFI_TESTO={allineate:'credenziali WiFi allineate con l\u2019hub',
  non_supportato:'il firmware del nodo non riceve le credenziali WiFi',
  hub_senza_chiave_o_rete:'l\u2019hub non ha la chiave ESP-NOW o non \u00e8 collegato'};
 function impStato(c){
- if(!c.noto)return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio).';
+ const alt='Altitudine: '+c.altitudine_m+' m'+(c.altitudine_propria?' (sua)':' (la generale)')+'.';
+ if(!c.noto)return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio): qui si cambia solo l\u2019altitudine, che usa l\u2019hub.<br>'+alt;
  let r=c.in_attesa
   ?'<b class="warn">In attesa</b>: il nodo le ricever\u00e0 entro circa '+dur(c.arriva_entro_s)
    +' e qui risulteranno applicate quando conferma (al massimo dopo '+dur(2*c.arriva_entro_s)+').'
@@ -1311,8 +1322,9 @@ function impStato(c){
  const az=[c.riavvia?'riavvio':'',c.azzera?'azzeramento':'',c.dissocia?'dissociazione':''].filter(x=>x);
  if(az.length)r+='<br>In coda: '+az.join(', ')+'.';
  if(c.wifi)r+='<br>'+(WIFI_TESTO[c.wifi]||esc(c.wifi))+'.';
+ if(c.nome_nuovo)r+='<br><b class="warn">Rinomina in '+esc(c.nome_nuovo)+'</b>: lo storico sulla SD si sposta quando il nodo si presenta col nome nuovo (al risveglio dopo quello in cui la riceve).';
  if(c.fw)r+='<br>Firmware del nodo: v'+c.fw+', revisione '+c.rev+'.';
- return r;
+ return r+'<br>'+alt;
 }
 function impOgni(sel){
  const s=+E('impint').value||300;
@@ -1329,8 +1341,15 @@ function impVis(){
 function impCampi(c){
  IMP=c;
  E('impst').innerHTML=impStato(c);
- E('impsalva').disabled=!c.noto;
- if(!c.noto)return;
+ E('impsalva').disabled=false;
+ E('impalt').value=c.altitudine_propria?c.altitudine_m:'';
+ E('impalt').placeholder='generale: '+c.altitudine_generale+' m';
+ E('impnome').value=c.nome_nuovo||c.nodo;
+ E('impnome').disabled=!(c.noto&&c.sa_nome);
+ E('impnomenota').textContent=!(c.noto&&c.sa_nome)?'Per rinominarlo dall\u2019hub serve MeteoNode_C3 v28.'
+  :'Lettere, cifre, - e _, al massimo 15. Lo storico lo segue: la cartella sulla SD si sposta insieme.';
+ E('impcfg').hidden=!c.noto;
+ if(!c.noto){E('impavv').textContent='';return;}
  const sel=(id,v,t)=>{const s=E(id);if(![...s.options].some(o=>+o.value===v))s.insertAdjacentHTML('beforeend','<option value="'+v+'">'+t+'</option>');s.value=v;};
  sel('impint',c.intervallo_s,'ogni '+dur(c.intervallo_s));
  sel('impsog',c.soglia_mv,(c.soglia_mv/1000).toFixed(2).replace('.',',')+' V');
@@ -1354,16 +1373,21 @@ E('impogni').onchange=impVis;E('impson').onchange=impVis;
 E('impchiudi').onclick=()=>E('dimp').close();
 E('impsalva').onclick=()=>{
  if(!IMP)return;
- const q=new URLSearchParams({nodo:IMP.nodo,intervallo:E('impint').value,ogni:E('impogni').value,
-  sonno:E('impson').checked?1:0,soglia_mv:E('impsog').value});
- if(E('impazz').checked)q.set('azzera','1');
- if(E('imprav').checked)q.set('riavvia','1');
+ const q=new URLSearchParams({nodo:IMP.nodo,altitudine:E('impalt').value.trim()});
+ if(IMP.noto){
+  q.set('intervallo',E('impint').value);q.set('ogni',E('impogni').value);
+  q.set('sonno',E('impson').checked?1:0);q.set('soglia_mv',E('impsog').value);
+  if(E('impazz').checked)q.set('azzera','1');
+  if(E('imprav').checked)q.set('riavvia','1');
+  const nome=E('impnome').value.trim();
+  if(IMP.sa_nome&&nome&&nome!==(IMP.nome_nuovo||IMP.nodo))q.set('nome',nome);
+ }
  E('impsalva').disabled=true;E('impst').textContent='salvo...';
  fetch('/api/nodi/config?'+q,{method:'POST'})
   .then(r=>r.ok?r.json():r.text().then(t=>{throw new Error(t);}))
   .then(impCampi)
   .catch(e=>{E('impst').innerHTML='<span class="warn">'+esc(e.message)+'</span>';})
-  .finally(()=>{E('impsalva').disabled=!(IMP&&IMP.noto);});
+  .finally(()=>{E('impsalva').disabled=!IMP;});
 };
 function registri(nodo, box){
  box.textContent='lettura della card...';

@@ -119,6 +119,11 @@ struct RemoteNode {
   int32_t  cfgLatenzaNodoMs;  // l'ultima riportata dal nodo (vedi sopra)
   int32_t  cfgLatenzaNodoMaxMs;
   uint32_t cfgTimeoutNodo;    // quante volte il nodo ha riportato -1
+
+  // Altitudine di QUESTO nodo (Fase 7 passo 5, v99), NAN = quella generale.
+  // Per i nodi a quote diverse, e anche come taratura: 8 m valgono 1 hPa, e i
+  // due BMP280 di casa differiscono di 1,265 hPa (misurato il 2026-08-26).
+  float    altitudineM;
 };
 
 // Da chiamare in setup(), DOPO net_begin(): non perche' serva la
@@ -251,6 +256,22 @@ const char* remote_tipo_nome(uint8_t tipo);
 // usa per distinguere "bel tempo stabile" da "perturbato che non si sblocca".
 float remote_altitude_m();
 bool  remote_set_altitude_m(float m);   // false se fuori range (-400..4000)
+
+// AGGIORNAMENTO del 2026-12-13 (v99, Fase 7 passo 5): il giorno dei "nodi a
+// quote diverse" e' arrivato con l'impianto da regalare, e il campo per nodo
+// c'e'. NON sta nel blob del registro (niente migrazione): una chiave NVS per
+// nodo, "a" + MAC. Il valore generale resta il default di chi non ne ha una.
+// m = NAN toglie quella del nodo. false se il MAC non c'e' o fuori range.
+bool  remote_set_node_altitude_m(const uint8_t mac[6], float m);
+// Quella che vale per il nodo: la sua se ce l'ha, altrimenti la generale.
+float remote_node_altitude_m(const RemoteNode* n);
+
+// Chiamata quando un nodo GIA' NOTO si presenta con un nome diverso, PRIMA che
+// il suo DATA arrivi a remote_on_data(): chi sposta lo storico sulla SD
+// (nodi_config) lo fa qui, e la prima riga col nome nuovo finisce gia' nella
+// cartella giusta. Contesto di loop(): una scrittura su card e' lecita.
+typedef void (*remote_rename_cb_t)(const uint8_t mac[6], const char* vecchio, const char* nuovo);
+void remote_on_rename(remote_rename_cb_t cb);
 
 // Azzera lo storico di un nodo, da chiamare PRIMA di una serie di
 // remote_seed_pressure().

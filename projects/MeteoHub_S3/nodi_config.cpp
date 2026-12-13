@@ -4,6 +4,8 @@
 #include "web_ui.h"         // app_evento()
 #include "rtc_time.h"
 #include "net_cfg.h"        // cfg_espnow_key(), le credenziali dell'hub
+#include "sd_logger.h"      // sd_node_dir_move(): lo storico segue il nome (v99)
+#include "pages.h"          // le pagine DETTAGLIO portano il nome del nodo
 #include <Preferences.h>
 
 static const char*    NS    = "nodicfg";
@@ -37,6 +39,104 @@ struct __attribute__((packed)) Blob {
 
 static void chiave(const uint8_t mac[6], char out[13]) {
   snprintf(out, 13, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+// La rinomina in attesa sta in una chiave a se' ("n" + MAC), fuori dal Blob:
+// allargarlo vorrebbe dire scriverne la migrazione, e la chiave esiste solo
+// finche' la rinomina non e' fatta.
+static void chiaveNome(const uint8_t mac[6], char out[14]) {
+  snprintf(out, 14, "n%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+static void salvaNome(const uint8_t mac[6], const char* nome) {
+  char k[14];
+  chiaveNome(mac, k);
+  Preferences p;
+  if (!p.begin(NS, false)) return;
+  if (nome && nome[0]) p.putString(k, nome);
+  else if (p.isKey(k)) p.remove(k);
+  p.end();
+}
+
+// --- la coda degli spostamenti di storico (v99) -------------------------
+// Di solito vuota per pochi millisecondi: la rinomina sposta subito. Resta
+// piena se in quel momento la SD non c'e', e allora sopravvive ai riavvii.
+// In ordine: A->B poi B->C porta tutto in C.
+struct __attribute__((packed)) Spostamento { char da[17]; char a[17]; };
+static const int SPOST_MAX = 4;
+static Spostamento s_spost[SPOST_MAX];
+static int  s_spostN = 0;
+static bool s_spostSegnalato = false;   // il primo fallimento va nel diario, gli altri no
+
+static void spostSalva() {
+  Preferences p;
+  if (!p.begin(NS, false)) return;
+  if (s_spostN) p.putBytes("spost", s_spost, s_spostN * sizeof(Spostamento));
+  else if (p.isKey("spost")) p.remove("spost");
+  p.end();
+}
+
+static void spostCarica() {
+  Preferences p;
+  if (!p.begin(NS, true)) return;
+  const size_t n = p.isKey("spost") ? p.getBytes("spost", s_spost, sizeof(s_spost)) : 0;
+  p.end();
+  s_spostN = (int)(n / sizeof(Spostamento));
+}
+
+// Esegue la coda finche' puo'. false se resta qualcosa (SD assente o errore).
+static bool spostEsegui() {
+  bool cambiata = false;
+  while (s_spostN > 0) {
+    if (!sd_mounted()) break;
+    uint16_t fusi = 0;
+    const Spostamento& s = s_spost[0];
+    if (!sd_node_dir_move(s.da, s.a, &fusi)) {
+      if (!s_spostSegnalato) {
+        s_spostSegnalato = true;
+        char d[96];
+        snprintf(d, sizeof(d), "%s -> %s: %s (riprovo)", s.da, s.a, sd_last_error());
+        app_evento("storico_non_spostato", d);
+      }
+      break;
+    }
+    char d[96];
+    if (fusi) snprintf(d, sizeof(d), "%s -> %s, %u file fusi con quelli che c'erano", s.da, s.a, (unsigned)fusi);
+    else      snprintf(d, sizeof(d), "%s -> %s", s.da, s.a);
+    app_evento("storico_spostato", d);
+    Serial.printf("[nodicfg] storico spostato: %s\n", d);
+    s_spostSegnalato = false;
+    memmove(&s_spost[0], &s_spost[1], (s_spostN - 1) * sizeof(Spostamento));
+    s_spostN--;
+    cambiata = true;
+  }
+  if (cambiata) spostSalva();
+  return s_spostN == 0;
+}
+
+static void spostAccoda(const char* da, const char* a) {
+  if (s_spostN >= SPOST_MAX) {
+    // Quattro rinomine senza SD non ci stanno: la piu' vecchia si fa
+    // comunque per prima, quindi si perde l'ultima. Detto nel diario.
+    app_evento("storico_non_spostato", "coda piena: rinomina non accodata");
+    return;
+  }
+  strlcpy(s_spost[s_spostN].da, da, sizeof(s_spost[0].da));
+  strlcpy(s_spost[s_spostN].a, a, sizeof(s_spost[0].a));
+  s_spostN++;
+  spostSalva();
+}
+
+int nodicfg_spostamenti_in_coda() { return s_spostN; }
+
+static bool nomeValido(const char* n) {
+  const size_t len = n ? strlen(n) : 0;
+  if (len == 0 || len > NODICFG_NOME_MAX) return false;
+  for (const char* p = n; *p; p++) {
+    const char c = *p;
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+  }
+  return true;
 }
 
 static Voce* trova(const uint8_t mac[6], bool crea) {
@@ -75,10 +175,43 @@ static void preparaRisposta(const Voce* v) {
   r.value[1]   = v->c.ogni;
   r.value[2]   = v->c.sogliaMv;
   r.battery_mv = (v->c.sonno ? LINK_CFG_SONNO : 0) | v->c.azioni;
+  if (v->c.nomeNuovo[0]) {
+    r.battery_mv |= LINK_CFG_NOME;
+    strncpy(r.name, v->c.nomeNuovo, LINK_NAME_LEN - 1);
+  }
   Link_Hub_SetConfigReply(v->mac, &r);
 }
 
+// Un nodo noto si presenta con un nome diverso (da remote_nodes, PRIMA che il
+// suo DATA venga loggato). Se e' il nome che l'hub gli ha chiesto, lo storico
+// lo segue; se il nodo si e' rinominato da solo (dalla sua pagina) no: e'
+// il comportamento di sempre, e potrebbe essere un nome che un altro nodo
+// usa gia'. Le pagine DETTAGLIO lo seguono in entrambi i casi.
+static void suRinomina(const uint8_t mac[6], const char* vecchio, const char* nuovo) {
+  char da[17], a[17];
+  strlcpy(da, vecchio, sizeof(da));   // vecchio punta dentro la tabella dei
+  strlcpy(a, nuovo, sizeof(a));       // nodi, che sta per essere riscritta
+  Voce* v = trova(mac, false);
+  const bool chiesta = v && v->c.nomeNuovo[0] && strcmp(v->c.nomeNuovo, a) == 0;
+  char d[96];
+  if (chiesta) {
+    v->c.nomeNuovo[0] = '\0';
+    salvaNome(mac, "");
+    preparaRisposta(v);
+    spostAccoda(da, a);
+    spostEsegui();
+    snprintf(d, sizeof(d), "%s ora si chiama %s (chiesto dall'hub)", da, a);
+  } else {
+    snprintf(d, sizeof(d), "%s ora si chiama %s: rinominato dal nodo, storico non spostato", da, a);
+  }
+  if (pages_rinomina_nodo(da, a) > 0) pages_save();
+  app_evento("nodo_rinominato", d);
+}
+
 void nodicfg_begin() {
+  remote_on_rename(suRinomina);
+  spostCarica();
+
   // La chiave delle credenziali (v96): senza, la libreria non manda niente e
   // i nodi restano con quelle che hanno.
   uint8_t k[16];
@@ -104,6 +237,9 @@ void nodicfg_begin() {
       v->c.sogliaMv = b.sogliaMv;
       v->c.sonno = b.sonno != 0;
       v->c.azioni = b.azioni;
+      char kn[14];
+      chiaveNome(n.mac, kn);
+      if (p.isKey(kn)) p.getString(kn, v->c.nomeNuovo, sizeof(v->c.nomeNuovo));
       // La revisione del nodo non si sa finche' non chiede: la risposta si
       // prepara comunque, e la libreria la manda solo se e' diversa.
       preparaRisposta(v);
@@ -121,6 +257,7 @@ void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
   c.revNodo = req.seq;
   c.saDissociarsi = (req.battery_mv & LINK_CFG_SA_DISSOCIARSI) != 0;
   c.saWifi = Link_CfgReqGetExt(&req, &c.wifiImpronta, &c.fw);
+  c.saNome = (req.battery_mv & LINK_CFG_SA_NOME) != 0;
 
   // Dissociazione confermata: il nodo ha la revisione che la chiedeva e sta
   // per dimenticare l'hub. Lo si dimentica anche qui, dal loop() (vedi
@@ -163,13 +300,31 @@ bool nodicfg_get(const uint8_t mac[6], NodoCfg* out) {
 }
 
 bool nodicfg_set(const uint8_t mac[6], uint16_t intervalloS, uint8_t ogni,
-                 uint16_t sogliaMv, bool sonno, uint16_t azioni, const char** errore) {
+                 uint16_t sogliaMv, bool sonno, uint16_t azioni,
+                 const char* nomeNuovo, const char** errore) {
   const char* e = nullptr;
+  if (nomeNuovo && nomeNuovo[0] && !nomeValido(nomeNuovo))
+    e = "nome non valido: da 1 a 15 caratteri fra lettere, cifre, - e _";
   if (intervalloS < NODICFG_INTERVALLO_MIN || intervalloS > NODICFG_INTERVALLO_MAX) e = "intervallo fuori dai limiti (2..3600 s)";
   else if (ogni < 1 || ogni > NODICFG_OGNI_MAX) e = "ogni quanti risvegli chiedere: da 1 a 24";
   else if (sogliaMv != 0 && (sogliaMv < NODICFG_SOGLIA_MIN || sogliaMv > NODICFG_SOGLIA_MAX)) e = "soglia di batteria: 0 oppure da 3000 a 4200 mV";
   Voce* v = e ? nullptr : trova(mac, false);
   if (!e && (!v || !v->c.noto)) e = "il nodo non ha mai chiesto una configurazione: firmware senza configurazione remota";
+  if (!e && nomeNuovo && nomeNuovo[0]) {
+    if (!v->c.saNome)
+      e = v->c.ultimaRichiesta ? "il firmware del nodo non sa prendere un nome dall'hub (serve MeteoNode_C3 v28)"
+                               : "il nodo non ha ancora chiesto da quando l'hub e' acceso: riprova fra un ciclo";
+    // Due nodi con lo stesso nome scriverebbero nella stessa cartella. Vale
+    // anche contro una rinomina in attesa su un altro nodo.
+    for (int i = 0; !e && i < remote_count(); i++) {
+      RemoteNode n;
+      if (!remote_get(i, &n) || memcmp(n.mac, mac, 6) == 0) continue;
+      if (strcmp(n.nome, nomeNuovo) == 0) e = "un altro nodo si chiama gia' cosi'";
+    }
+    for (const auto& o : s_voci)
+      if (!e && o.usato && memcmp(o.mac, mac, 6) != 0 && strcmp(o.c.nomeNuovo, nomeNuovo) == 0)
+        e = "un altro nodo sta gia' per prendere questo nome";
+  }
   if (e) { if (errore) *errore = e; return false; }
 
   NodoCfg& c = v->c;
@@ -179,6 +334,10 @@ bool nodicfg_set(const uint8_t mac[6], uint16_t intervalloS, uint8_t ogni,
   c.sogliaMv = sogliaMv;
   c.sonno = sonno;
   c.azioni = azioni;
+  if (nomeNuovo && strcmp(nomeNuovo, c.nomeNuovo) != 0) {
+    strlcpy(c.nomeNuovo, nomeNuovo, sizeof(c.nomeNuovo));
+    salvaNome(mac, c.nomeNuovo);
+  }
   salva(v);
   preparaRisposta(v);
   return true;
@@ -194,6 +353,7 @@ void nodicfg_dimentica(const uint8_t mac[6]) {
     if (p.isKey(k)) p.remove(k);
     p.end();
   }
+  salvaNome(mac, "");
 }
 
 bool nodicfg_dissocia(const uint8_t mac[6], const char** errore) {
@@ -206,7 +366,7 @@ bool nodicfg_dissocia(const uint8_t mac[6], const char** errore) {
   if (e) { if (errore) *errore = e; return false; }
   const NodoCfg& c = v->c;
   return nodicfg_set(mac, c.intervalloS, c.ogni, c.sogliaMv, c.sonno,
-                     c.azioni | LINK_CFG_AZ_DISSOCIATI, errore);
+                     c.azioni | LINK_CFG_AZ_DISSOCIATI, nullptr, errore);
 }
 
 // Le credenziali che l'hub distribuisce sono quelle con cui e' collegato
@@ -229,6 +389,13 @@ static void wifiDaDistribuire() {
 
 void nodicfg_loop() {
   wifiDaDistribuire();
+  // Spostamenti rimasti in coda (SD assente alla rinomina): si riprova ogni
+  // 30 s, e appena la card torna il primo giro li fa.
+  static uint32_t ultimoSpost = 0;
+  if (s_spostN && (millis() - ultimoSpost >= 30000 || ultimoSpost == 0)) {
+    ultimoSpost = millis();
+    spostEsegui();
+  }
   if (!s_daDimenticareOk) return;
   s_daDimenticareOk = false;
   uint8_t mac[6];
@@ -261,6 +428,11 @@ static void jsonConfig(const RemoteNode& n, const NodoCfg* c) {
   j += n.nome;
   j += "\",\"noto\":";
   j += (c && c->noto) ? "true" : "false";
+  // L'altitudine e' dell'hub (v99): c'e' per ogni nodo, anche senza
+  // configurazione remota. "propria" = false vuol dire che usa la generale.
+  j += ",\"altitudine_m\":" + String(remote_node_altitude_m(&n), 0);
+  j += ",\"altitudine_propria\":"; j += isnan(n.altitudineM) ? "false" : "true";
+  j += ",\"altitudine_generale\":" + String(remote_altitude_m(), 0);
   if (c && c->noto) {
     j += ",\"rev\":" + String(c->rev);
     j += ",\"rev_nodo\":" + String(c->revNodo);
@@ -273,6 +445,8 @@ static void jsonConfig(const RemoteNode& n, const NodoCfg* c) {
     j += ",\"azzera\":"; j += (c->azioni & LINK_CFG_AZ_AZZERA) ? "true" : "false";
     j += ",\"dissocia\":"; j += (c->azioni & LINK_CFG_AZ_DISSOCIATI) ? "true" : "false";
     j += ",\"sa_dissociarsi\":"; j += c->saDissociarsi ? "true" : "false";
+    j += ",\"sa_nome\":"; j += c->saNome ? "true" : "false";
+    if (c->nomeNuovo[0]) { j += ",\"nome_nuovo\":\""; j += c->nomeNuovo; j += "\""; }
     // Le credenziali del WiFi (v96): allineate se l'impronta del nodo e'
     // quella dell'hub. "da_mandare" si risolve alla prossima richiesta.
     j += ",\"wifi\":\"";
@@ -315,7 +489,24 @@ static void handleSet() {
   uint8_t mac[6];
   RemoteNode n;
   if (!macDaNome(srv.arg("nodo"), mac, &n)) { srv.send(404, "text/plain", "nodo sconosciuto"); return; }
+  // L'altitudine (v99) vale anche per i nodi senza configurazione remota:
+  // si applica prima, e se e' l'unico campo la risposta e' gia' completa.
+  // "" o "generale" = torna alla generale.
+  if (srv.hasArg("altitudine")) {
+    const String a = srv.arg("altitudine");
+    const float m = (a.length() == 0 || a == "generale") ? NAN : a.toFloat();
+    if (!remote_set_node_altitude_m(mac, m)) { srv.send(400, "text/plain", "altitudine fuori range (-400..4000 m)"); return; }
+    char d[64];
+    if (isnan(m)) snprintf(d, sizeof(d), "%s: altitudine generale", n.nome);
+    else          snprintf(d, sizeof(d), "%s: altitudine %.0f m", n.nome, m);
+    app_evento("config_nodo", d);
+    macDaNome(srv.arg("nodo"), mac, &n);   // rilegge l'altitudine aggiornata
+  }
   NodoCfg c;
+  const bool solo_alt = srv.hasArg("altitudine") && !srv.hasArg("intervallo") && !srv.hasArg("ogni") &&
+                        !srv.hasArg("soglia_mv") && !srv.hasArg("sonno") && !srv.hasArg("nome") &&
+                        !srv.hasArg("riavvia") && !srv.hasArg("azzera") && !srv.hasArg("dissocia");
+  if (solo_alt) { const bool ha = nodicfg_get(mac, &c); jsonConfig(n, ha ? &c : nullptr); return; }
   if (!nodicfg_get(mac, &c) || !c.noto) {
     srv.send(409, "text/plain", "il nodo non ha mai chiesto una configurazione: firmware senza configurazione remota");
     return;
@@ -334,8 +525,16 @@ static void handleSet() {
     }
     azioni |= LINK_CFG_AZ_DISSOCIATI;
   }
+  // nome: uguale a quello attuale = annulla la rinomina in attesa.
+  String nome;
+  const char* nomeNuovo = nullptr;
+  if (srv.hasArg("nome")) {
+    nome = srv.arg("nome");
+    nome.trim();
+    nomeNuovo = (nome == n.nome) ? "" : nome.c_str();
+  }
   const char* err = nullptr;
-  if (!nodicfg_set(mac, intervallo, ogni, soglia, sonno, azioni, &err)) {
+  if (!nodicfg_set(mac, intervallo, ogni, soglia, sonno, azioni, nomeNuovo, &err)) {
     srv.send(400, "text/plain", err ? err : "valori non validi");
     return;
   }
@@ -346,6 +545,10 @@ static void handleSet() {
            (azioni & LINK_CFG_AZ_AZZERA) ? ", azzera" : "",
            (azioni & LINK_CFG_AZ_DISSOCIATI) ? ", dissociati" : "");
   app_evento("config_nodo", d);
+  if (nomeNuovo && nomeNuovo[0]) {
+    snprintf(d, sizeof(d), "%s: rinomina in %s chiesta", n.nome, nomeNuovo);
+    app_evento("config_nodo", d);
+  }
   nodicfg_get(mac, &c);
   jsonConfig(n, &c);
 }

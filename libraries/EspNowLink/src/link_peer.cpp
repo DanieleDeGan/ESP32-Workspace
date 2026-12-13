@@ -187,6 +187,13 @@ void LinkPeer::onReceive(const uint8_t *data, size_t len, bool broadcast)
     link_notify_app(addr(), &msg);
 }
 
+// Scritto e letto dal loop() dell'app (chi manda HELLO/DATA): nessun lock.
+void Link_SetSelfName(const char *self_name)
+{
+    strncpy(g_link_self_name, self_name ? self_name : "", LINK_NAME_LEN - 1);
+    g_link_self_name[LINK_NAME_LEN - 1] = '\0';
+}
+
 bool Link_Init(link_node_type_t self_type, const char *self_name)
 {
     return Link_InitEx(self_type, self_name, ESPNOW_LINK_CHANNEL);

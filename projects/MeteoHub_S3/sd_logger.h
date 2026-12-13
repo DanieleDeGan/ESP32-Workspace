@@ -130,6 +130,17 @@ bool sd_log_remote(const char* nodeName, const char* mac, time_t ts,
                    const char* timeSource, uint32_t seq,
                    const float value[3], uint16_t batteryMv);
 
+// Sposta lo storico di un nodo rinominato: /nodi/<da> -> /nodi/<a> (Fase 7
+// passo 5, v99). Se <a> non esiste e' un rename della cartella, istantaneo.
+// Se esiste (nome riciclato, o righe arrivate col nome nuovo prima dello
+// spostamento) si FONDE file per file: un giorno presente da una parte sola
+// si sposta, uno presente da entrambe si riscrive con le righe delle due in
+// ordine di ts_unix (i due file sono gia' ordinati: e' una fusione a due vie,
+// a memoria costante). Nel riepilogo, a parita' di giorno vince la riga della
+// cartella vecchia. Mai una sovrascrittura: se una fusione fallisce restano i
+// due originali. true = niente piu' da spostare; *fusi = giorni fusi.
+bool sd_node_dir_move(const char* da, const char* a, uint16_t* fusi);
+
 // Come sd_list_days(), ma per un nodo remoto.
 int sd_list_remote_days(const char* nodeName, sd_date_cb_t cb, void* arg, int maxItems);
 
