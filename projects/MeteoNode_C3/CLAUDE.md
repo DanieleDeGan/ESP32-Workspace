@@ -15,6 +15,8 @@ CDC, deep sleep, OTA, scritture su SD, default NVS) `docs/Trappole-Hardware.md`.
 | `rtc_time.h/.cpp` | copia di quello di `EnvNode_C3`: stima da build-time, poi NTP |
 | `net_ota.h/.cpp` | WiFi + ArduinoOTA + `/update`, con watchdog di riconnessione — di norma non si tocca |
 | `web_ui.h/.cpp` | pagina di stato con grafici SVG, comandi e interruttore del deep sleep |
+| `aggiorna_nodo.h/.cpp` | **l'aggiornamento dall'hub** (`v29`): download in LAN, verifica di firma e SHA-256, conferma al primo DATA |
+| `aggiorna_chiave.h` | la chiave pubblica del manifest: **copia identica** di quella dell'hub |
 
 
 Nodo della stazione meteo: **AHT20 + BMP280** su I2C, pagina web con tre grafici
@@ -345,6 +347,26 @@ La richiesta porta i valori in vigore (contratto in `EspNowLink.h`).
 della pagina) **prima** di scrivere la revisione, poi `Link_SetSelfName()`:
 sveglio, il DATA successivo ha già il nome nuovo. È l'hub a spostare lo
 storico sulla sua SD, al primo DATA col nome nuovo.
+
+## L'aggiornamento dall'hub (da `v29`, 2026-12-13, voce 48)
+
+- **`secrets.h` è facoltativo** (`__has_include`): il firmware pubblicato si
+  compila senza. Utente e password di pagina e OTA stanno in NVS (`rete/
+  w_user`, `w_pass`, `ota_pass`), seminati da `secrets.h` **solo se c'è**:
+  senza, la NVS non si tocca e dove manca valgono `admin`/`admin`. **Il primo
+  firmware di una scheda va quindi compilato col suo `secrets.h`**.
+- **`verifyRollbackLater()` torna true**: ogni firmware nuovo, anche da
+  `/update`, resta da verificare finché `aggn_consegnato()` — chiamata da
+  `readAndPrint()` al primo DATA consegnato — non lo conferma. Un reset prima
+  (deep sleep compreso) torna al precedente; `aggn_begin()`, chiamata in
+  `setup()` su tutte le strade, se ne accorge e segna la versione scartata.
+- **L'azione** `LINK_CFG_AZ_AGGIORNATI` (IP dell'hub nel `name`): in sonno
+  riavvio nella veglia col WiFi, da sveglio subito dal `loop()`
+  (`aggn_loop()`, bloccante: decine di secondi). Esito, scheda e versione
+  scartata viaggiano in `name[5..7]` della richiesta; in `/api/stato`:
+  `agg_variante`, `agg_esito`, `agg_scartata`, `agg_da_verificare`.
+- **`-DPROVA_ROLLBACK`** (`pubblica.py --guasto`): al posto di confermarsi si
+  riavvia. Provato sulla XIAO C3 il 13/12 (v31): tornata alla v30 da sola.
 
 ## Le credenziali del WiFi in NVS, e dall'hub (da `v27`, 2026-12-12)
 

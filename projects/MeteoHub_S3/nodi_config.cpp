@@ -6,6 +6,8 @@
 #include "net_cfg.h"        // cfg_espnow_key(), le credenziali dell'hub
 #include "sd_logger.h"      // sd_node_dir_move(): lo storico segue il nome (v99)
 #include "pages.h"          // le pagine DETTAGLIO portano il nome del nodo
+#include "aggiorna.h"       // aggiorna_nodo_pronto(): cosa c'e' da offrire ai nodi (v100)
+#include <WiFi.h>           // l'IP dell'hub, da mettere nella risposta
 #include <Preferences.h>
 
 static const char*    NS    = "nodicfg";
@@ -129,6 +131,13 @@ static void spostAccoda(const char* da, const char* a) {
 
 int nodicfg_spostamenti_in_coda() { return s_spostN; }
 
+uint32_t nodicfg_fw_minimo(uint8_t variante) {
+  uint32_t m = 0;
+  for (const auto& v : s_voci)
+    if (v.usato && v.c.saAggiornarsi && v.c.variante == variante && v.c.fw && (m == 0 || v.c.fw < m)) m = v.c.fw;
+  return m;
+}
+
 static bool nomeValido(const char* n) {
   const size_t len = n ? strlen(n) : 0;
   if (len == 0 || len > NODICFG_NOME_MAX) return false;
@@ -178,8 +187,25 @@ static void preparaRisposta(const Voce* v) {
   if (v->c.nomeNuovo[0]) {
     r.battery_mv |= LINK_CFG_NOME;
     strncpy(r.name, v->c.nomeNuovo, LINK_NAME_LEN - 1);
+  } else if (v->c.azioni & LINK_CFG_AZ_AGGIORNATI) {
+    // IP di adesso (non quello del momento in cui si e' chiesto) e numero
+    // della versione, solo informativo: il nodo legge comunque il manifest.
+    const IPAddress ip = WiFi.localIP();
+    const uint32_t num = aggiorna_nodo_pronto(v->c.variante);
+    for (int i = 0; i < 4; i++) r.name[i] = (char)ip[i];
+    r.name[4] = (char)(num & 0xFF);
+    r.name[5] = (char)((num >> 8) & 0xFF);
   }
   Link_Hub_SetConfigReply(v->mac, &r);
+}
+
+// Gli esiti di MeteoNode_C3/aggiorna_nodo.h, stessi numeri.
+static const char* aggEsitoTesto(uint8_t e) {
+  static const char* const T[] = { "mai provato", "aggiornato e confermato", "hub non raggiungibile o file mancanti",
+    "firma del manifest NON valida", "nessuna versione piu' nuova", "download interrotto",
+    "impronta SHA-256 diversa", "scrittura della partizione fallita", "installato ma non partito: tornato indietro",
+    "versione gia' scartata", "il WiFi non e' salito" };
+  return e < sizeof(T) / sizeof(T[0]) ? T[e] : "?";
 }
 
 // Un nodo noto si presenta con un nome diverso (da remote_nodes, PRIMA che il
@@ -258,6 +284,28 @@ void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
   c.saDissociarsi = (req.battery_mv & LINK_CFG_SA_DISSOCIARSI) != 0;
   c.saWifi = Link_CfgReqGetExt(&req, &c.wifiImpronta, &c.fw);
   c.saNome = (req.battery_mv & LINK_CFG_SA_NOME) != 0;
+  // v100: scheda, esito dell'ultimo aggiornamento e versione scartata
+  // (name[5..7], solo con l'estensione). Un esito nuovo va nel diario.
+  c.saAggiornarsi = c.saWifi && (req.battery_mv & LINK_CFG_SA_AGGIORNARSI) != 0;
+  if (c.saAggiornarsi) {
+    const uint8_t esito = (uint8_t)req.name[6];
+    if (c.variante && esito != c.aggEsito && esito != 0) {
+      char d[96];
+      snprintf(d, sizeof(d), "nodo v%u: %s", (unsigned)c.fw, aggEsitoTesto(esito));
+      app_evento("aggiornamento_nodo", d);
+    }
+    c.variante    = (uint8_t)req.name[5];
+    c.aggEsito    = esito;
+    c.aggScartata = (uint8_t)req.name[7];
+    // Un nodo indietro rispetto al manifest sulla SD, ma il .bin non e' stato
+    // scaricato (nessuno lo aspettava): si chiede un controllo, una volta.
+    static uint8_t chiesto[REMOTE_MAX_NODES] = {0};
+    const int idx = (int)(v - s_voci);
+    if (c.fw && aggiorna_nodo_pronto(c.variante) == 0 && !chiesto[idx]) {
+      chiesto[idx] = 1;
+      aggiorna_chiedi_controllo();
+    }
+  }
 
   // Dissociazione confermata: il nodo ha la revisione che la chiedeva e sta
   // per dimenticare l'hub. Lo si dimentica anche qui, dal loop() (vedi
@@ -310,6 +358,8 @@ bool nodicfg_set(const uint8_t mac[6], uint16_t intervalloS, uint8_t ogni,
   else if (sogliaMv != 0 && (sogliaMv < NODICFG_SOGLIA_MIN || sogliaMv > NODICFG_SOGLIA_MAX)) e = "soglia di batteria: 0 oppure da 3000 a 4200 mV";
   Voce* v = e ? nullptr : trova(mac, false);
   if (!e && (!v || !v->c.noto)) e = "il nodo non ha mai chiesto una configurazione: firmware senza configurazione remota";
+  if (!e && nomeNuovo && nomeNuovo[0] && ((azioni | v->c.azioni) & LINK_CFG_AZ_AGGIORNATI))
+    e = "c'e' un aggiornamento del firmware in attesa: il nome dopo";
   if (!e && nomeNuovo && nomeNuovo[0]) {
     if (!v->c.saNome)
       e = v->c.ultimaRichiesta ? "il firmware del nodo non sa prendere un nome dall'hub (serve MeteoNode_C3 v28)"
@@ -369,6 +419,70 @@ bool nodicfg_dissocia(const uint8_t mac[6], const char** errore) {
                      c.azioni | LINK_CFG_AZ_DISSOCIATI, nullptr, errore);
 }
 
+// L'aggiornamento di un nodo (v100): le condizioni le controlla qui, cosi'
+// valgono uguali per il pulsante e per la notte.
+static const char* aggiornaPuo(const Voce* v) {
+  if (!v || !v->c.noto) return "il nodo non ha mai chiesto una configurazione";
+  const NodoCfg& c = v->c;
+  if (!c.saAggiornarsi) return c.ultimaRichiesta ? "il firmware del nodo non sa aggiornarsi dall'hub (serve MeteoNode_C3 v29)"
+                                                 : "il nodo non ha ancora chiesto da quando l'hub e' acceso: riprova fra un ciclo";
+  const uint32_t pronta = aggiorna_nodo_pronto(c.variante);
+  if (!pronta) return "nessun firmware per questa scheda pronto sulla SD (vedi /api/aggiorna)";
+  if (pronta <= c.fw) return "il nodo ha gia' l'ultima versione";
+  if (pronta == c.aggScartata) return "questa versione sul nodo e' tornata indietro: si aspetta la prossima";
+  if (c.nomeNuovo[0]) return "c'e' una rinomina in attesa: prima quella";
+  if (c.azioni & LINK_CFG_AZ_AGGIORNATI) return "aggiornamento gia' chiesto";
+  if (!net_isConnected()) return "l'hub non e' collegato al WiFi";
+  return nullptr;
+}
+
+bool nodicfg_aggiorna(const uint8_t mac[6], const char** errore) {
+  Voce* v = trova(mac, false);
+  const char* e = aggiornaPuo(v);
+  if (e) { if (errore) *errore = e; return false; }
+  const NodoCfg& c = v->c;
+  return nodicfg_set(mac, c.intervalloS, c.ogni, c.sogliaMv, c.sonno,
+                     c.azioni | LINK_CFG_AZ_AGGIORNATI, nullptr, errore);
+}
+
+// Di notte, un'ora dopo quella in cui si aggiorna l'hub, e solo nel modo
+// "notte": un tentativo per nodo per notte. A batteria sotto 3,7 V no: un
+// aggiornamento e' una veglia col WiFi, e una cella quasi scarica che si
+// spegne a meta' lascerebbe il nodo col firmware vecchio, ma muto.
+static void aggiornaDiNotte() {
+  static uint32_t ultimo = 0;
+  static int notte[REMOTE_MAX_NODES];
+  static bool init = false;
+  if (!init) { for (int& n : notte) n = -1; init = true; }
+  if (millis() - ultimo < 60000) return;
+  ultimo = millis();
+  if (aggiorna_modo() != 2 || !rtctime_isSynced()) return;
+  struct tm t;
+  if (!rtctime_nowLocal(&t) || t.tm_hour != (aggiorna_ora_notte() + 1) % 24) return;
+  for (int i = 0; i < REMOTE_MAX_NODES; i++) {
+    Voce* v = &s_voci[i];
+    if (!v->usato || notte[i] == t.tm_yday || aggiornaPuo(v)) continue;
+    notte[i] = t.tm_yday;
+    RemoteNode n;
+    bool trovato = false;
+    for (int k = 0; k < remote_count(); k++)
+      if (remote_get(k, &n) && memcmp(n.mac, v->mac, 6) == 0) { trovato = true; break; }
+    if (!trovato) continue;
+    char d[96];
+    if (n.batteria_mv && n.batteria_mv < 3700) {
+      snprintf(d, sizeof(d), "%s: batteria a %u mV, aggiornamento rimandato", n.nome, (unsigned)n.batteria_mv);
+      app_evento("aggiornamento_nodo", d);
+      continue;
+    }
+    const char* err = nullptr;
+    if (nodicfg_aggiorna(v->mac, &err)) {
+      snprintf(d, sizeof(d), "%s: v%u -> v%lu chiesto (notte)", n.nome, (unsigned)v->c.fw,
+               (unsigned long)aggiorna_nodo_pronto(v->c.variante));
+      app_evento("aggiornamento_nodo", d);
+    }
+  }
+}
+
 // Le credenziali che l'hub distribuisce sono quelle con cui e' collegato
 // ADESSO, mai quelle in prova dal portale: a un nodo si mandano solo
 // credenziali che si sa che funzionano. Si controlla ogni 10 s; la libreria
@@ -389,6 +503,7 @@ static void wifiDaDistribuire() {
 
 void nodicfg_loop() {
   wifiDaDistribuire();
+  aggiornaDiNotte();
   // Spostamenti rimasti in coda (SD assente alla rinomina): si riprova ogni
   // 30 s, e appena la card torna il primo giro li fa.
   static uint32_t ultimoSpost = 0;
@@ -447,6 +562,17 @@ static void jsonConfig(const RemoteNode& n, const NodoCfg* c) {
     j += ",\"sa_dissociarsi\":"; j += c->saDissociarsi ? "true" : "false";
     j += ",\"sa_nome\":"; j += c->saNome ? "true" : "false";
     if (c->nomeNuovo[0]) { j += ",\"nome_nuovo\":\""; j += c->nomeNuovo; j += "\""; }
+    // L'aggiornamento (v100): cosa c'e' per lui, com'e' andato l'ultimo, e
+    // perche' adesso non si puo' (null = si puo').
+    j += ",\"sa_aggiornarsi\":"; j += c->saAggiornarsi ? "true" : "false";
+    if (c->saAggiornarsi) {
+      j += ",\"agg_pronta\":" + String(aggiorna_nodo_pronto(c->variante));
+      j += ",\"agg_esito\":\""; j += aggEsitoTesto(c->aggEsito); j += "\"";
+      j += ",\"agg_scartata\":" + String(c->aggScartata);
+    }
+    j += ",\"aggiorna\":"; j += (c->azioni & LINK_CFG_AZ_AGGIORNATI) ? "true" : "false";
+    { Voce* vv = trova(n.mac, false); const char* no = aggiornaPuo(vv);
+      j += ",\"aggiorna_no\":"; if (no) { j += "\""; j += no; j += "\""; } else j += "null"; }
     // Le credenziali del WiFi (v96): allineate se l'impronta del nodo e'
     // quella dell'hub. "da_mandare" si risolve alla prossima richiesta.
     j += ",\"wifi\":\"";
@@ -505,7 +631,8 @@ static void handleSet() {
   NodoCfg c;
   const bool solo_alt = srv.hasArg("altitudine") && !srv.hasArg("intervallo") && !srv.hasArg("ogni") &&
                         !srv.hasArg("soglia_mv") && !srv.hasArg("sonno") && !srv.hasArg("nome") &&
-                        !srv.hasArg("riavvia") && !srv.hasArg("azzera") && !srv.hasArg("dissocia");
+                        !srv.hasArg("riavvia") && !srv.hasArg("azzera") && !srv.hasArg("dissocia") &&
+                        !srv.hasArg("aggiorna");
   if (solo_alt) { const bool ha = nodicfg_get(mac, &c); jsonConfig(n, ha ? &c : nullptr); return; }
   if (!nodicfg_get(mac, &c) || !c.noto) {
     srv.send(409, "text/plain", "il nodo non ha mai chiesto una configurazione: firmware senza configurazione remota");
@@ -518,6 +645,12 @@ static void handleSet() {
   uint16_t azioni = c.azioni;
   if (srv.arg("riavvia") == "1") azioni |= LINK_CFG_AZ_RIAVVIA;
   if (srv.arg("azzera") == "1")  azioni |= LINK_CFG_AZ_AZZERA;
+  if (srv.arg("aggiorna") == "1") {
+    Voce* v = trova(mac, false);
+    const char* no = aggiornaPuo(v);
+    if (no) { srv.send(409, "text/plain", no); return; }
+    azioni |= LINK_CFG_AZ_AGGIORNATI;
+  }
   if (srv.arg("dissocia") == "1") {
     if (!c.saDissociarsi) {
       srv.send(409, "text/plain", "il nodo non sa dissociarsi (serve MeteoNode_C3 v26, e una sua richiesta da quando l'hub e' acceso)");
@@ -539,11 +672,12 @@ static void handleSet() {
     return;
   }
   char d[160];
-  snprintf(d, sizeof(d), "%s: rev %lu, %u s, chiede ogni %u, soglia %u mV, sonno %s%s%s%s", n.nome,
+  snprintf(d, sizeof(d), "%s: rev %lu, %u s, chiede ogni %u, soglia %u mV, sonno %s%s%s%s%s", n.nome,
            (unsigned long)(c.rev > c.revNodo ? c.rev : c.revNodo) + 1, intervallo, ogni, soglia,
            sonno ? "si" : "no", (azioni & LINK_CFG_AZ_RIAVVIA) ? ", riavvia" : "",
            (azioni & LINK_CFG_AZ_AZZERA) ? ", azzera" : "",
-           (azioni & LINK_CFG_AZ_DISSOCIATI) ? ", dissociati" : "");
+           (azioni & LINK_CFG_AZ_DISSOCIATI) ? ", dissociati" : "",
+           (azioni & LINK_CFG_AZ_AGGIORNATI) ? ", aggiornati" : "");
   app_evento("config_nodo", d);
   if (nomeNuovo && nomeNuovo[0]) {
     snprintf(d, sizeof(d), "%s: rinomina in %s chiesta", n.nome, nomeNuovo);

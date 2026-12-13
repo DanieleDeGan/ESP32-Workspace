@@ -40,6 +40,11 @@ struct NodoCfg {
   uint8_t  fw;               // numero di versione dichiarato (0 = non detto)
   bool     saNome;           // sa prendere un nome dalla risposta (nodo v28)
   char     nomeNuovo[17];    // rinomina chiesta e non ancora vista ("" = nessuna)
+  // L'aggiornamento dall'hub (v100, voce 48). Tutto dalla richiesta: RAM.
+  bool     saAggiornarsi;
+  uint8_t  variante;         // 1 = XIAO C3, 2 = DOIT (aggiorna.h), 0 = non detto
+  uint8_t  aggEsito;         // AggEsito del nodo (MeteoNode_C3/aggiorna_nodo.h)
+  uint8_t  aggScartata;      // versione che sul nodo e' tornata indietro
 };
 
 // Dopo remote_begin(): rilegge la NVS e rimette le risposte pronte.
@@ -74,6 +79,15 @@ void nodicfg_dimentica(const uint8_t mac[6]);
 bool nodicfg_set(const uint8_t mac[6], uint16_t intervalloS, uint8_t ogni,
                  uint16_t sogliaMv, bool sonno, uint16_t azioni,
                  const char* nomeNuovo, const char** errore);
+
+// Chiede al nodo di aggiornarsi dall'hub (azione LINK_CFG_AZ_AGGIORNATI).
+// false (con errore) se non lo sa fare, non c'e' niente di piu' nuovo, c'e'
+// una rinomina in attesa (stesso campo nella risposta) o l'hub non ha IP.
+bool nodicfg_aggiorna(const uint8_t mac[6], const char** errore);
+
+// Per aggiorna.cpp: la versione piu' vecchia fra i nodi di quella scheda che
+// sanno aggiornarsi (0 = nessuno). Decide se vale la pena scaricare il .bin.
+uint32_t nodicfg_fw_minimo(uint8_t variante);
 
 // Spostamenti di storico in coda (SD assente al momento della rinomina):
 // quanti ne restano.

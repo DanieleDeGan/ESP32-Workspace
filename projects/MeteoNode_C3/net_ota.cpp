@@ -1,12 +1,49 @@
 #include "net_ota.h"
+// secrets.h FACOLTATIVO (v29): il firmware pubblicato per l'aggiornamento
+// automatico (tools/pubblica.py, voce 48) si compila SENZA, e non deve
+// contenere niente di casa. Senza secrets.h la NVS non si semina mai: valgono
+// i valori che la scheda ha gia', e solo dove mancano i default qui sotto.
+// Quindi il PRIMO firmware di una scheda nuova va compilato col suo secrets.h.
+#if __has_include("secrets.h")
 #include "secrets.h"
+#define HA_SEGRETI 1
+#else
+#define HA_SEGRETI 0
+#endif
 #include <WiFi.h>
 #include <EspNowLink.h>    // Link_SetKey(), Link_WifiImpronta()
 #include <Preferences.h>
 
+#ifndef WIFI_SSID
+#define WIFI_SSID ""
+#endif
+#ifndef WIFI_PASSWORD
+#define WIFI_PASSWORD ""
+#endif
+#ifndef OTA_HOSTNAME
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define OTA_HOSTNAME "meteonode-esp32"
+#else
+#define OTA_HOSTNAME "meteonode-c3"
+#endif
+#endif
+#ifndef OTA_PASSWORD
+#define OTA_PASSWORD ""
+#endif
+#ifndef WEB_USER
+#define WEB_USER "admin"
+#endif
+#ifndef WEB_PASS
+#define WEB_PASS "admin"
+#endif
 #ifndef ESPNOW_KEY
 #define ESPNOW_KEY ""
 #endif
+
+// Utente e password della pagina e dell'OTA (v29): in NVS come le
+// credenziali del WiFi, seminate da secrets.h. Prima erano solo compilate, e
+// un .bin pubblico le avrebbe portate con se'.
+static char s_webUser[33] = WEB_USER, s_webPass[65] = WEB_PASS, s_otaPass[65] = OTA_PASSWORD;
 
 // ---------------------------------------------------------------------
 //  Le credenziali in NVS (v27): vedi net_ota.h
@@ -39,8 +76,16 @@ void wcfg_begin() {
     strlcpy(s_pass, WIFI_PASSWORD, sizeof(s_pass));
     return;
   }
-  // Semina: solo una chiave mai scritta prende il valore compilato.
-  if (!p.isKey("ssid")) { p.putString("ssid", WIFI_SSID); p.putString("pass", WIFI_PASSWORD); p.putBool("cur_ok", true); }
+  // Semina: solo una chiave mai scritta prende il valore compilato, e solo se
+  // il valore viene da un secrets.h vero (HA_SEGRETI): un firmware pubblico
+  // scriverebbe dei default al posto delle credenziali di casa.
+  if (HA_SEGRETI && !p.isKey("ssid")) { p.putString("ssid", WIFI_SSID); p.putString("pass", WIFI_PASSWORD); p.putBool("cur_ok", true); }
+  if (HA_SEGRETI && !p.isKey("w_user")) { p.putString("w_user", WEB_USER); p.putString("w_pass", WEB_PASS); p.putString("ota_pass", OTA_PASSWORD); }
+  if (p.isKey("w_user")) {
+    strlcpy(s_webUser, p.getString("w_user", WEB_USER).c_str(), sizeof(s_webUser));
+    strlcpy(s_webPass, p.getString("w_pass", WEB_PASS).c_str(), sizeof(s_webPass));
+    strlcpy(s_otaPass, p.getString("ota_pass", OTA_PASSWORD).c_str(), sizeof(s_otaPass));
+  }
   String k = p.getString("espnow_k", "");
   uint8_t key[16];
   if (!hex16(k.c_str(), key) && hex16(ESPNOW_KEY, key)) { p.putString("espnow_k", ESPNOW_KEY); k = ESPNOW_KEY; }
@@ -131,8 +176,8 @@ WebServer& net_server()   { return server; }
 bool net_updating() { return s_updateInProgress; }
 
 bool net_webAuthOk() {
-  if (strlen(WEB_USER) == 0) return true;      // auth disattivata
-  return server.authenticate(WEB_USER, WEB_PASS);
+  if (s_webUser[0] == '\0') return true;       // auth disattivata
+  return server.authenticate(s_webUser, s_webPass);
 }
 
 // ---------------------------------------------------------------------
@@ -383,7 +428,7 @@ void net_begin() {
 
   // --- 1) ArduinoOTA: upload da Arduino IDE (porta di rete) ---
   ArduinoOTA.setHostname(OTA_HOSTNAME);
-  if (strlen(OTA_PASSWORD) > 0) ArduinoOTA.setPassword(OTA_PASSWORD);
+  if (s_otaPass[0]) ArduinoOTA.setPassword(s_otaPass);
   ArduinoOTA.onStart([]() {
     Serial.println("[ArduinoOTA] Start");
     s_updateInProgress = true;

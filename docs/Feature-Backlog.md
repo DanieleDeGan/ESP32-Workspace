@@ -81,12 +81,15 @@ dall'utente:
 5. **Configurazione dei nodi dall'hub** (voce 11) con dentro le credenziali
    del WiFi e il comando «aggiornati»: il nodo scarica il firmware **dall'hub
    in LAN**, che l'ha preso da internet per lui. Progetto dell'aggiornamento
-   nella **voce 48**.
+   nella **voce 48**. **FATTO il 2026-12-13**: configurazione, credenziali,
+   nome, altitudine e aggiornamento dei nodi (hub `v100`, nodi `v29`-`v32`).
+   Manca solo la parte fuori dal firmware: pubblicare l'hub `v100` per la
+   variante senza pannello e preparare le schede di quell'impianto.
 **Fuori dal firmware**: per guardare la dashboard da casa serve comunque una
 VPN verso quella rete (Tailscale come subnet router, o la VPN del router).
 Per gli aggiornamenti, col passo 4, no.
 
-### 48. I nodi si aggiornano dal manifest dell'hub (progettata il 2026-12-12)
+### 48. I nodi si aggiornano dal manifest dell'hub (progettata il 2026-12-12) — FATTA (hub `v100`, nodo `v29`, 2026-12-13)
 **Cosa**: quando il manifest firmato su `meteohub-firmware` ha una versione
 più nuova del firmware di un nodo, quel nodo si aggiorna **senza PC e senza
 power-cycle**. Oggi l'aggiornamento automatico (voce 47) copre solo l'hub;
@@ -136,6 +139,12 @@ meno di una finestra di veglia, una volta per versione.
   richiesta (`name[4]`).
 **Costo**: medio-alto — manifest e `pubblica.py`, hub (download e file sulla
 SD), nodo (download, verifica, conferma), un bit di versione nella richiesta.
+**FATTA il 2026-12-13** come disegnato; le due cose da decidere: **l'IP
+dell'hub viaggia nella risposta** (niente mDNS), e **il rollback sul C3
+funziona** (provato con una `v31` guasta apposta). Il DOIT resta al 90 %
+(+7 kB: HTTP a mano, niente `HTTPClient`). Diario e scelte nella Fase 7 di
+`docs/Stazione-Meteo.md`. **Da verificare**: il primo aggiornamento notturno
+(nodo a batteria v30 → v32, alle 4 del 14/12).
 
 ### 47. Aggiornamento automatico dell'hub da un indirizzo pubblico (2026-12-12) — FATTA (`v88`-`v91`)
 **FATTA il 2026-12-12** e provata sull'hub di casa: installazione da GitHub

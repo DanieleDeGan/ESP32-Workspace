@@ -3346,6 +3346,60 @@ altitudine per nodo.
 - **Non provati**: la fusione (destinazione esistente) e la coda a SD assente.
   Il codice c'è; servirebbe una card di prova.
 
+**L'aggiornamento dei nodi dall'hub FATTO il 2026-12-13** (voce 48; hub
+`v100`, nodo `v29`, `pubblica.py --nodi`). Come nell'«Aggiunta» qui sopra,
+con queste scelte:
+- **Il nodo trova l'hub perché l'hub glielo dice**: l'azione
+  `LINK_CFG_AZ_AGGIORNATI` porta l'IPv4 dell'hub in `name[0..3]` (e il numero
+  della versione, informativo, in `name[4..5]`). Niente mDNS. Lo stesso campo
+  serve alla rinomina: le due cose non convivono, l'hub ne accetta una alla
+  volta.
+- **La richiesta dice tutto quello che serve**: `LINK_CFG_SA_AGGIORNARSI`, e
+  nell'estensione `name[5]` = scheda (1 XIAO C3, 2 DOIT), `name[6]` = esito
+  dell'ultimo tentativo, `name[7]` = versione scartata. L'hub li tiene in RAM
+  e li reimpara alla prima richiesta.
+- **Sull'hub** (`aggiorna.cpp`): a ogni controllo del manifest con firma buona
+  ne copia i byte esatti sulla SD (`/aggiorna/manifest.json` e `.sig`) e
+  scarica il `.bin` di una scheda **solo se un nodo di quella scheda è
+  indietro** (via `.tmp`, sostituito solo con SHA-256 giusto). Offre una
+  versione solo se il `.bin` sulla SD è quello del manifest sulla SD. Serve i
+  quattro file **senza autenticazione**: sono gli stessi pubblici di GitHub, e
+  la verifica la fa il nodo. Con `streamFileLimitato()` e un budget di 120 s.
+- **Quando**: nel modo «notte», **un'ora dopo** quella dell'hub, un tentativo
+  per nodo per notte; a batteria sotto 3,7 V no (riga nel diario). Oppure la
+  casella «Aggiorna il firmware» nelle Impostazioni.
+- **Sul nodo** (`aggiorna_nodo.cpp`): il nodo che dorme si riavvia nella
+  veglia col WiFi (come `riavvia`), quello sveglio aggiorna dal `loop()`. HTTP
+  1.0 scritto a mano su `NetworkClient` (`HTTPClient` costerebbe flash che sul
+  DOIT non c'è), firma ECDSA con la **stessa chiave pubblica dell'hub**
+  (`aggiorna_chiave.h`, copia controllata da `pubblica.py`), SHA-256 mentre
+  scrive. La richiesta si toglie dalla NVS **prima** di provarci: un tentativo
+  che pianta il nodo non si ripete da solo.
+- **La conferma è il primo DATA consegnato**, non due minuti: è l'unica cosa
+  che il nodo deve saper fare, e il nodo a batteria ha cinque minuti di
+  veglia. Fino ad allora qualunque reset — anche il deep sleep, il cui
+  risveglio passa dal bootloader — riporta alla versione di prima, che si
+  ricorda come scartata. Vale anche per gli OTA dal PC.
+- **Il prerequisito che mancava: niente di casa nel `.bin` del nodo.** Utente e
+  password della pagina e dell'OTA erano compilati da `secrets.h`; ora stanno
+  in NVS (`rete/w_user`, `w_pass`, `ota_pass`) come il WiFi, `secrets.h` è
+  facoltativo e **senza la NVS non si semina mai**. Conseguenza da ricordare
+  per l'impianto da regalare: **il primo firmware di ogni nodo si carica dal
+  PC col suo `secrets.h`**, poi può arrivare quello pubblico.
+- **Provato la mattina stessa**: nodi a `v29` dal PC (09:08 e 09:12, entrambi
+  confermati al primo DATA), poi `v30` pubblicata (release `nodo-v30`, nessun
+  segreto negli 8 controllati). L'hub ha scaricato i due `.bin` in 9 s l'uno e
+  li serve in 4,6 s. Nodo a muro: chiesto alle 09:15:52, `v30` confermata alle
+  09:18:31. Nodo a batteria: chiesto alle 09:18:42, ricevuto al risveglio,
+  riavvio, download, riavvio, `v30` confermata alle 09:23:05; alle 09:29 di
+  nuovo in deep sleep. 0 persi.
+- **Il rollback sul C3**, prima cosa da verificare del progetto: `v31` guasta
+  apposta (`--guasto`: si riavvia invece di confermarsi) solo per la XIAO C3.
+  Installata dalle 10:08:48, alle 10:13:20 il nodo girava di nuovo la `v30`,
+  con «tornato indietro» e la `v31` scartata; l'hub non la ripropone. Poi `v32`
+  pulita al suo posto, pronta sulla SD alle 10:15 e lasciata alla regola della
+  notte.
+
 **Le regole del progetto di agosto che restano**, più due nuove:
 
 1. **Il nodo non si fida del numero che riceve**: clamp sempre, lato nodo.

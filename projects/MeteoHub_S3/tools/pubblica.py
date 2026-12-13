@@ -8,6 +8,16 @@ Compila, firma e pubblica il firmware dell'hub per l'aggiornamento automatico
     python tools/pubblica.py                         # variante hub-pannello
     python tools/pubblica.py --varianti hub-pannello,hub-senza
     python tools/pubblica.py --guasto                # SOLO per provare il rollback
+    python tools/pubblica.py --varianti "" --nodi tutti          # solo i nodi (v100, voce 48)
+    python tools/pubblica.py --varianti "" --nodi meteonode-xiao-c3 --guasto
+
+I NODI (MeteoNode_C3 v29, voce 48): stesso manifest, una voce per scheda
+("meteonode-xiao-c3", "meteonode-doit"), con la versione presa da FW_VERSION
+di MeteoNode_C3.ino e i .bin in una release a parte ("nodo-vNN": i numeri dei
+nodi e dell'hub sono serie diverse). Si compilano SENZA secrets.h come l'hub,
+e si controlla che la chiave pubblica del nodo (aggiorna_chiave.h) sia la
+stessa dell'hub. Gli hub scaricano i .bin dei nodi sulla SD e li servono in
+LAN; la firma la verifica il nodo.
 
 COSA FA, IN ORDINE, e perche' in quest'ordine:
 
@@ -72,6 +82,13 @@ SORGENTI = os.path.join(CASA, 'sorgenti', 'MeteoHub_S3')
 BUILD = os.path.join(CASA, 'build')
 
 # Stessi flag e stessa regola di HUB_VARIANTE_ID in variante.h.
+SKETCH_NODO = os.path.normpath(os.path.join(SKETCH, '..', 'MeteoNode_C3'))
+SORGENTI_NODO = os.path.join(CASA, 'sorgenti', 'MeteoNode_C3')
+NODI = {
+    'meteonode-xiao-c3': 'esp32:esp32:XIAO_ESP32C3:PartitionScheme=min_spiffs',
+    'meteonode-doit':    'esp32:esp32:esp32doit-devkit-v1',
+}
+
 VARIANTI = {
     'hub-pannello':       [],
     'hub-senza':          ['-DHUB_SENZA_PANNELLO=1'],
@@ -89,8 +106,8 @@ def esegui(cmd, cwd=None, cattura=False):
     return r.stdout if cattura else ''
 
 
-def versione_firmware():
-    ino = open(os.path.join(SKETCH, 'MeteoHub_S3.ino'), encoding='utf-8').read()
+def versione_firmware(sketch=None, nome='MeteoHub_S3.ino'):
+    ino = open(os.path.join(sketch or SKETCH, nome), encoding='utf-8').read()
     m = re.search(r'FW_VERSION\[\]\s*=\s*"(v(\d+))"', ino)
     if not m:
         sys.exit('FW_VERSION non trovata nel .ino')
@@ -98,39 +115,52 @@ def versione_firmware():
 
 
 def segreti():
-    """I valori di secrets.h che non devono MAI finire in un .bin pubblico."""
-    p = os.path.join(SKETCH, 'secrets.h')
+    """I valori di secrets.h (dell'hub E dei nodi) che non devono MAI finire in
+    un .bin pubblico."""
+    out = []
+    for sk in (SKETCH, SKETCH_NODO):
+        out += segreti_di(os.path.join(sk, 'secrets.h'))
+    return out
+
+
+def segreti_di(p):
     if not os.path.exists(p):
         return []
     s = open(p, encoding='utf-8').read()
     out = []
-    for nome, minimo in (('WIFI_SSID', 3), ('WIFI_PASSWORD', 4), ('OTA_PASSWORD', 8), ('WEB_PASS', 8)):
+    for nome, minimo in (('WIFI_SSID', 3), ('WIFI_PASSWORD', 4), ('OTA_PASSWORD', 8), ('WEB_PASS', 8),
+                         ('ESPNOW_KEY', 32)):
         m = re.search(r'#define\s+%s\s+"([^"]*)"' % nome, s)
         if m and len(m.group(1)) >= minimo:
             out.append((nome, m.group(1).encode()))
     return out
 
 
-def chiave_pubblica_firmware():
-    h = open(os.path.join(SKETCH, 'aggiorna_chiave.h'), encoding='utf-8').read()
+def pem_di(sketch):
+    h = open(os.path.join(sketch, 'aggiorna_chiave.h'), encoding='utf-8').read()
     righe = re.findall(r'"([^"]*)\\n"', h)
-    return serialization.load_pem_public_key(('\n'.join(righe) + '\n').encode())
+    return ('\n'.join(righe) + '\n').encode()
+
+
+def chiave_pubblica_firmware():
+    return serialization.load_pem_public_key(pem_di(SKETCH))
 
 
 def compila(variante, extra):
-    src = SORGENTI
+    nodo = variante in NODI
+    src = SORGENTI_NODO if nodo else SORGENTI
     # Una cartella per variante E per insieme di flag: cambiare i flag nella
     # stessa cartella lascerebbe oggetti compilati con quelli vecchi.
     build = os.path.join(BUILD, variante + ('-guasto' if extra else ''))
-    flag = ' '.join(VARIANTI[variante] + extra)
-    cmd = [CLI, 'compile', '--fqbn', FQBN, '--libraries', os.path.join(RADICE, 'libraries'),
-           '--build-path', build]
+    flag = ' '.join(([] if nodo else VARIANTI[variante]) + extra)
+    cmd = [CLI, 'compile', '--fqbn', NODI[variante] if nodo else FQBN,
+           '--libraries', os.path.join(RADICE, 'libraries'), '--build-path', build]
     if flag:
         cmd += ['--build-property', 'compiler.cpp.extra_flags=' + flag]
     cmd.append(src)
     print('  compilo %s %s' % (variante, flag))
     esegui(cmd, cattura=True)
-    return os.path.join(build, 'MeteoHub_S3.ino.bin')
+    return os.path.join(build, ('MeteoNode_C3' if nodo else 'MeteoHub_S3') + '.ino.bin')
 
 
 def prepara_lavoro():
@@ -147,6 +177,7 @@ def prepara_lavoro():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[1])
     ap.add_argument('--varianti', default='hub-pannello')
+    ap.add_argument('--nodi', default='', help='schede dei nodi da pubblicare, o "tutti"')
     ap.add_argument('--prova', action='store_true', help='compila, controlla e firma, ma non pubblica')
     ap.add_argument('--note', default='', help='testo della release')
     ap.add_argument('--guasto', action='store_true',
@@ -157,10 +188,24 @@ def main():
     for v in varianti:
         if v not in VARIANTI:
             sys.exit('variante sconosciuta: %s (note: %s)' % (v, ', '.join(VARIANTI)))
+    nodi = list(NODI) if a.nodi.strip() == 'tutti' else [v.strip() for v in a.nodi.split(',') if v.strip()]
+    for v in nodi:
+        if v not in NODI:
+            sys.exit('scheda di nodo sconosciuta: %s (note: %s)' % (v, ', '.join(NODI)))
+    if not varianti and not nodi:
+        sys.exit('niente da pubblicare')
     versione, numero = versione_firmware()
+    vnodo, nnodo = versione_firmware(SKETCH_NODO, 'MeteoNode_C3.ino')
     extra = ['-DPROVA_ROLLBACK=1'] if a.guasto else []
-    print('versione %s (%d)%s, varianti: %s' % (versione, numero, ' GUASTA APPOSTA' if a.guasto else '',
-                                                ', '.join(varianti)))
+    def ver(v):
+        return (vnodo, nnodo) if v in NODI else (versione, numero)
+    def tag(v):
+        return ('nodo-' + vnodo) if v in NODI else versione
+    tutte = varianti + nodi
+    print('hub %s (%d), nodi %s (%d)%s, varianti: %s' % (versione, numero, vnodo, nnodo,
+          ' GUASTE APPOSTA' if a.guasto else '', ', '.join(tutte)))
+    if nodi and pem_di(SKETCH_NODO) != pem_di(SKETCH):
+        sys.exit('la chiave pubblica di MeteoNode_C3/aggiorna_chiave.h NON e\' quella dell\'hub')
 
     if not os.path.exists(CHIAVE):
         sys.exit('chiave privata non trovata in ' + CHIAVE)
@@ -178,29 +223,30 @@ def main():
             manifest = json.loads(urllib.request.urlopen(PAGES + 'manifest.json', timeout=15).read())
         except Exception as e:
             print('  (manifest pubblicato non leggibile: %s)' % e)
-    for v in varianti:
+    for v in tutte:
         prec = manifest.get('varianti', {}).get(v)
-        if prec and prec['numero'] >= numero:
+        if prec and prec['numero'] >= ver(v)[1]:
             sys.exit('%s: pubblicata gia\' la %s, e %s non e\' piu\' alta. Alza FW_VERSION.'
-                     % (v, prec['versione'], versione))
+                     % (v, prec['versione'], ver(v)[0]))
 
     tmp = tempfile.mkdtemp(prefix='pubblica-')
     try:
-        if os.path.isdir(SORGENTI):
-            shutil.rmtree(SORGENTI)
-        shutil.copytree(SKETCH, SORGENTI, ignore=shutil.ignore_patterns('secrets.h', 'build', 'tools', 'www', '.git*'))
-        assert not os.path.exists(os.path.join(SORGENTI, 'secrets.h'))
+        for sk, dest in ((SKETCH, SORGENTI), (SKETCH_NODO, SORGENTI_NODO)):
+            if os.path.isdir(dest):
+                shutil.rmtree(dest)
+            shutil.copytree(sk, dest, ignore=shutil.ignore_patterns('secrets.h', 'build', 'tools', 'www', 'cad', '.git*'))
+            assert not os.path.exists(os.path.join(dest, 'secrets.h'))
         vietati = segreti()
         binari = {}
-        for v in varianti:
+        for v in tutte:
             b = compila(v, extra)
             dati = open(b, 'rb').read()
             for nome, val in vietati:
                 if val in dati:
                     sys.exit('FERMO: %s di secrets.h e\' dentro il .bin di %s' % (nome, v))
-            if versione.encode() not in dati:
-                sys.exit('il .bin di %s non contiene "%s": compilato il sorgente giusto?' % (v, versione))
-            nome = '%s-%s.bin' % (v, versione)
+            if ver(v)[0].encode() not in dati:
+                sys.exit('il .bin di %s non contiene "%s": compilato il sorgente giusto?' % (v, ver(v)[0]))
+            nome = '%s-%s.bin' % (v, ver(v)[0])
             dest = os.path.join(tmp, nome)
             shutil.copyfile(b, dest)
             binari[v] = dest
@@ -213,9 +259,9 @@ def main():
         for v, p in binari.items():
             dati = open(p, 'rb').read()
             voce = {
-                'versione': versione,
-                'numero': numero,
-                'url': 'https://github.com/%s/releases/download/%s/%s' % (REPO, versione, os.path.basename(p)),
+                'versione': ver(v)[0],
+                'numero': ver(v)[1],
+                'url': 'https://github.com/%s/releases/download/%s/%s' % (REPO, tag(v), os.path.basename(p)),
                 'byte': len(dati),
                 'sha256': hashlib.sha256(dati).hexdigest(),
                 'data': oggi,
@@ -242,22 +288,25 @@ def main():
             return
 
         # 4. prima i file...
-        note = a.note or ('Firmware %s per %s.%s' % (versione, ', '.join(varianti),
-                          ' GUASTO APPOSTA per provare il rollback: non installare.' if a.guasto else ''))
-        esiste = subprocess.run(['gh', 'release', 'view', versione, '--repo', REPO],
-                                capture_output=True).returncode == 0
-        if esiste:
-            esegui(['gh', 'release', 'upload', versione, '--clobber', '--repo', REPO] + list(binari.values()))
-        else:
-            esegui(['gh', 'release', 'create', versione, '--repo', REPO, '--title', versione,
-                    '--notes', note] + list(binari.values()))
-        print('  release %s: %s' % (versione, ', '.join(os.path.basename(p) for p in binari.values())))
+        gruppi = {}
+        for v, p in binari.items():
+            gruppi.setdefault(tag(v), []).append(p)
+        for t, file in gruppi.items():
+            note = a.note or ('Firmware %s per %s.%s' % (t, ', '.join(os.path.basename(p) for p in file),
+                              ' GUASTO APPOSTA per provare il rollback: non installare.' if a.guasto else ''))
+            esiste = subprocess.run(['gh', 'release', 'view', t, '--repo', REPO],
+                                    capture_output=True).returncode == 0
+            if esiste:
+                esegui(['gh', 'release', 'upload', t, '--clobber', '--repo', REPO] + file)
+            else:
+                esegui(['gh', 'release', 'create', t, '--repo', REPO, '--title', t, '--notes', note] + file)
+            print('  release %s: %s' % (t, ', '.join(os.path.basename(p) for p in file)))
 
         # 5. ...poi il manifest che li nomina.
         open(os.path.join(LAVORO, 'manifest.json'), 'wb').write(corpo)
         open(os.path.join(LAVORO, 'manifest.sig'), 'w', newline='\n').write(firma_b64)
         esegui(['git', 'add', 'manifest.json', 'manifest.sig', '.gitattributes'], cwd=LAVORO)
-        esegui(['git', 'commit', '-q', '-m', 'manifest: %s per %s%s' % (versione, ', '.join(varianti),
+        esegui(['git', 'commit', '-q', '-m', 'manifest: %s%s' % (', '.join('%s %s' % (v, ver(v)[0]) for v in tutte),
                 ' (GUASTO, prova di rollback)' if a.guasto else '')], cwd=LAVORO)
         # Le credenziali le da' gh, solo per questo comando: il git del PC non
         # ne ha per HTTPS, e la configurazione globale non si tocca.

@@ -193,7 +193,8 @@ static void invioInterrotto(const char* perche, const char* file,
   app_evento("invio_troncato", s_invioUltimo);
 }
 
-static bool streamFileLimitato(WebServer& srv, File& f, const char* contentType) {
+static bool streamFileLimitato(WebServer& srv, File& f, const char* contentType,
+                               uint32_t budgetMs = INVIO_BUDGET_MS) {
   const size_t totale = f.size();
   srv.setContentLength(totale);
   srv.send(200, contentType, "");
@@ -220,12 +221,18 @@ static bool streamFileLimitato(WebServer& srv, File& f, const char* contentType)
       return false;
     }
     inviati += (size_t)letti;
-    if (millis() - t0 > INVIO_BUDGET_MS) {
+    if (millis() - t0 > budgetMs) {
       invioInterrotto("oltre il budget di tempo", f.path(), inviati, totale, millis() - t0);
       return false;
     }
   }
   return true;
+}
+
+// Per gli altri moduli (aggiorna.cpp serve i .bin dei nodi, v100): stesso
+// invio controllato, con un budget di tempo scelto da chi chiama.
+bool web_stream_file(File& f, const char* contentType, uint32_t budgetMs) {
+  return streamFileLimitato(net_server(), f, contentType, budgetMs);
 }
 
 // ---------------------------------------------------------------------
@@ -1193,6 +1200,7 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
    <option value="3700">3,70 V</option><option value="3800">3,80 V</option></select></div>
  <div class="ck"><input type="checkbox" id="impazz"><span>Azzera i contatori del nodo</span></div>
  <div class="ck"><input type="checkbox" id="imprav"><span>Riavvia il nodo (a batteria: 5 minuti raggiungibile in WiFi)</span></div>
+ <div class="ck" id="impaggr"><input type="checkbox" id="impagg"><span id="impaggt">Aggiorna il firmware</span></div>
  </div>
  <p class="muted warn" id="impavv"></p>
  <div class="bott"><button class="off" id="impchiudi">Chiudi</button><button id="impsalva">Salva</button></div>
@@ -1322,6 +1330,8 @@ function impStato(c){
  const az=[c.riavvia?'riavvio':'',c.azzera?'azzeramento':'',c.dissocia?'dissociazione':''].filter(x=>x);
  if(az.length)r+='<br>In coda: '+az.join(', ')+'.';
  if(c.wifi)r+='<br>'+(WIFI_TESTO[c.wifi]||esc(c.wifi))+'.';
+ if(c.sa_aggiornarsi)r+='<br>Firmware: v'+c.fw+(c.agg_pronta>c.fw?', disponibile v'+c.agg_pronta:', aggiornato')
+  +'. Ultimo aggiornamento: '+esc(c.agg_esito)+(c.aggiorna?' &mdash; <b class="warn">aggiornamento in coda</b>':'')+'.';
  if(c.nome_nuovo)r+='<br><b class="warn">Rinomina in '+esc(c.nome_nuovo)+'</b>: lo storico sulla SD si sposta quando il nodo si presenta col nome nuovo (al risveglio dopo quello in cui la riceve).';
  if(c.fw)r+='<br>Firmware del nodo: v'+c.fw+', revisione '+c.rev+'.';
  return r+'<br>'+alt;
@@ -1355,7 +1365,9 @@ function impCampi(c){
  sel('impsog',c.soglia_mv,(c.soglia_mv/1000).toFixed(2).replace('.',',')+' V');
  E('impson').checked=c.sonno;
  impOgni(c.ogni);
- E('impazz').checked=false;E('imprav').checked=false;
+ E('impazz').checked=false;E('imprav').checked=false;E('impagg').checked=false;
+ E('impaggr').hidden=!!c.aggiorna_no;
+ E('impaggt').textContent='Aggiorna il firmware alla v'+(c.agg_pronta||'?')+' (il nodo lo scarica dall\u2019hub e torna indietro da solo se non parte)';
  impVis();
 }
 function impLeggi(nome,soloStato){
@@ -1379,6 +1391,7 @@ E('impsalva').onclick=()=>{
   q.set('sonno',E('impson').checked?1:0);q.set('soglia_mv',E('impsog').value);
   if(E('impazz').checked)q.set('azzera','1');
   if(E('imprav').checked)q.set('riavvia','1');
+  if(E('impagg').checked)q.set('aggiorna','1');
   const nome=E('impnome').value.trim();
   if(IMP.sa_nome&&nome&&nome!==(IMP.nome_nuovo||IMP.nodo))q.set('nome',nome);
  }

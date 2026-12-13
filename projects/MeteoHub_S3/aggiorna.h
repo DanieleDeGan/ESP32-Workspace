@@ -36,3 +36,24 @@ void aggiorna_begin();
 
 // Ad ogni giro di loop(). Quasi sempre non fa niente.
 void aggiorna_loop();
+
+// ---------------------------------------------------------------------
+//  I NODI (v100, voce 48). Lo stesso manifest ha una voce per scheda di
+//  nodo ("meteonode-xiao-c3" = 1, "meteonode-doit" = 2, il numero che il nodo
+//  mette in name[5] della richiesta). A ogni controllo l'hub copia sulla SD
+//  (/aggiorna/) il manifest e la firma, e scarica il .bin di una scheda solo
+//  se un nodo di quella scheda e' indietro. Li serve SENZA autenticazione
+//  (sono gli stessi file pubblici di GitHub) a /aggiorna/manifest.json,
+//  /aggiorna/manifest.sig e /aggiorna/<variante>.bin: il nodo li scarica in
+//  LAN e verifica LUI firma e SHA-256 (MeteoNode_C3/aggiorna_nodo.h).
+// ---------------------------------------------------------------------
+#define AGG_NODO_VARIANTI 2
+const char* aggiorna_nodo_variante_id(uint8_t variante);   // nullptr se sconosciuta
+// La versione pronta sulla SD per quella scheda: il .bin c'e' ed e' quello
+// del manifest sulla SD. 0 = niente da offrire.
+uint32_t aggiorna_nodo_pronto(uint8_t variante);
+uint8_t  aggiorna_modo();        // 0 spento, 1 avvisa, 2 notte
+uint8_t  aggiorna_ora_notte();
+// Chiede un controllo del manifest al prossimo giro (per i nodi: dopo che un
+// nodo indietro si e' fatto vivo, senza aspettare sei ore).
+void     aggiorna_chiedi_controllo();

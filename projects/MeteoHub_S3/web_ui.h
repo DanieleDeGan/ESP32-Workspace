@@ -17,6 +17,11 @@
 
 void web_ui_begin();
 
+// Manda un file aperto con l'invio controllato di web_ui.cpp (MAI
+// streamFile(): CLAUDE.md alla radice). false = interrotto.
+#include <FS.h>
+bool web_stream_file(File& f, const char* contentType, uint32_t budgetMs);
+
 // ---------------------------------------------------------------------
 //  Ganci verso il .ino: web_ui non tiene stato proprio, lo chiede a chi
 //  ce l'ha gia'. Tutto il resto (nodi, SD, orario, rete) lo legge dai

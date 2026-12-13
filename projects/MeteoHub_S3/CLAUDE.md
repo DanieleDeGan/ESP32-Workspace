@@ -24,7 +24,7 @@ CDC, deep sleep, OTA, scritture su SD, default NVS) `docs/Trappole-Hardware.md`.
 | `web_ui.h/.cpp` | pagine servite dalla scheda, tabella delle rotte e API — gli stessi endpoint di `EnvNode_C3`, più quelli del pannello |
 | `variante.h` | **quale hub si compila**: `HUB_SENZA_PANNELLO` (0 = con e-ink, 1 = solo web UI) e `HUB_PIN_SD_CS` (21 = Sense, 43 = XIAO semplice con modulo SD su D6). Incluso da `.ino`, `web_ui.cpp` e `sd_logger.cpp` |
 | `net_cfg.h/.cpp` | **le credenziali in NVS** (da `v84`, namespace `rete`): WiFi con la copia precedente per la prova, login web, password OTA, nome host. `secrets.h` le **semina** solo al primo avvio, poi vince la NVS. Da `v96` anche la **chiave ESP-NOW** (`espnow_k`, `cfg_espnow_key()`), seminata da `ESPNOW_KEY` anche sopra un valore vuoto |
-| `aggiorna.h/.cpp` | **l'hub si aggiorna da solo** (`v88`): manifest firmato su GitHub Pages, download HTTPS con verifica SHA-256, conferma del firmware nuovo dopo 2 minuti sani (altrimenti il bootloader torna indietro e la versione resta scartata). Rotte `/api/aggiorna*`, interfaccia in fondo a `/update` |
+| `aggiorna.h/.cpp` | **l'hub si aggiorna da solo** (`v88`): manifest firmato su GitHub Pages, download HTTPS con verifica SHA-256, conferma del firmware nuovo dopo 2 minuti sani (altrimenti il bootloader torna indietro e la versione resta scartata). Rotte `/api/aggiorna*`, interfaccia in fondo a `/update`. **Da `v100` anche per i nodi**: copia manifest e firma su SD, scarica i `.bin` delle schede con un nodo indietro, li serve **senza auth** su `/aggiorna/` |
 | `nodi_config.h/.cpp` | **la configurazione dei nodi decisa dall'hub** (`v94`, Fase 7 passi 3-4): revisione, intervallo, N, soglia di batteria, sonno e azioni per nodo, in NVS (`nodicfg`), risposta pronta consegnata al task di `EspNowLink`. Rotte `GET/POST /api/nodi/config` |
 | `aggiorna_chiave.h` | la chiave **pubblica** ECDSA P-256 con cui si verifica il manifest (impronta `60545b61a0efb348`). La privata non entra mai nel repo |
 | `tools/pubblica.py` | compila senza `secrets.h`, cerca i segreti nei `.bin`, carica la Release e **poi** il manifest firmato su `DanieleDeGan/meteohub-firmware`. `--prova` non pubblica niente; `--guasto` produce un firmware che riparte prima di confermarsi, per provare il rollback |
@@ -115,6 +115,20 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   riavvio dell'hub la si reimpara alla prima richiesta del nodo, e prima di
   quella la dissociazione è rifiutata (409) e il Dimentica toglie subito.
   `POST /api/nodi/config` accetta anche `azzera=1` e `dissocia=1`.
+- **I nodi si aggiornano dall'hub** (`v100`, 2026-12-13, voce 48):
+  `nodiDopoManifest()` in `aggiorna.cpp` a ogni manifest con firma buona
+  (file in `/aggiorna/` sulla SD, numeri in NVS `aggiorna/nb0..1`, `nm0..1`;
+  `aggiorna_nodo_pronto()` offre solo se `.bin` e manifest sulla SD
+  coincidono). In `nodi_config.cpp`: `aggiornaPuo()` (le condizioni, uguali
+  per pulsante e notte), `nodicfg_aggiorna()`, `aggiornaDiNotte()` (modo
+  «notte», ora dell'hub + 1, batteria ≥ 3,7 V), e la risposta porta IP +
+  numero nel `name` (mai insieme al nome nuovo). `POST /api/nodi/config?
+  aggiorna=1`; in `/api/nodi/config`: `sa_aggiornarsi`, `agg_pronta`,
+  `agg_esito`, `agg_scartata`, `aggiorna`, `aggiorna_no`. Diario:
+  `aggiornamento_nodi` (download), `aggiornamento_nodo` (esito dal nodo).
+  `web_stream_file()` espone `streamFileLimitato()` con un budget scelto.
+  **Pubblicare i nodi**: `tools/pubblica.py --varianti "" --nodi tutti`
+  (release `nodo-vNN`, versione da `MeteoNode_C3.ino`).
 - **Rinomina e altitudine per nodo** (`v99`, 2026-12-13, Fase 7 passo 5):
   `POST /api/nodi/config?nome=` (1-15 caratteri `[A-Za-z0-9_-]`, solo a un
   nodo con `sa_nome`; il nome attuale annulla) mette il nome in

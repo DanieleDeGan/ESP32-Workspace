@@ -220,7 +220,13 @@
 //       la cartella su SD si sposta al primo DATA col nome nuovo, prima di
 //       loggarlo; se esiste gia' si fonde; senza SD resta in coda in NVS) e
 //       ALTITUDINE PER NODO (chiave NVS "a"+MAC, vuota = la generale).
-static const char FW_VERSION[] = "v99";
+// v100 (2026-12-13) — i NODI SI AGGIORNANO DALL'HUB (voce 48): il manifest
+//       ha anche le voci dei nodi; l'hub copia manifest e firma sulla SD,
+//       scarica il .bin di una scheda solo se un nodo e' indietro, e li serve
+//       senza auth su /aggiorna/. Azione LINK_CFG_AZ_AGGIORNATI col suo IP:
+//       di notte (un'ora dopo la sua, nel modo "notte", batteria >= 3,7 V) o
+//       dal pulsante. Il nodo verifica firma e SHA-256 da se'.
+static const char FW_VERSION[] = "v100";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

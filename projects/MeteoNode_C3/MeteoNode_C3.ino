@@ -96,9 +96,22 @@
 #include "rtc_time.h"
 #include "forecast.h"
 #include "hub_link.h"
+#include "aggiorna_nodo.h"   // v29: aggiornamento dall'hub, voce 48
 
 // Da incrementare a ogni firmware caricato: la pagina lo mostra, ed e' l'unico
 // modo per sapere da remoto quale versione sta davvero girando.
+//   v32 2026-12-13  identica alla v30, pulita: sostituisce nel manifest la v31
+//                   guasta (la XIAO C3 l'ha scartata tornando alla v30)
+//   v31 2026-12-13  pubblicata SOLO GUASTA (-DPROVA_ROLLBACK, XIAO C3): prova
+//                   del ritorno indietro del bootloader sul C3
+//   v30 2026-12-13  identica alla v29: la prima pubblicata, per provare
+//                   l'aggiornamento dall'hub (una versione piu' alta serve)
+//   v29 2026-12-13  si AGGIORNA DALL'HUB (voce 48, aggiorna_nodo.*): azione
+//                   LINK_CFG_AZ_AGGIORNATI con l'IP dell'hub; scarica in LAN
+//                   manifest firmato e .bin, verifica firma e SHA-256, e
+//                   conferma il firmware al primo DATA consegnato (rollback
+//                   del bootloader altrimenti). secrets.h facoltativo, utente
+//                   e password di pagina e OTA in NVS: si puo' pubblicare
 //   v28 2026-12-13  prende il NOME dall'hub (LINK_CFG_NOME nella risposta,
 //                   dichiarato con LINK_CFG_SA_NOME): l'hub sposta lo
 //                   storico sulla SD quando vede il primo DATA col nome
@@ -216,7 +229,7 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v28";
+static const char FW_VERSION[] = "v32";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -1171,7 +1184,10 @@ static void readAndPrint() {
     if (p.begin("meteonode", false)) { p.putBool("sleep", true); p.end(); }
   }
 
-  if (consegnato) configChiedi();
+  if (consegnato) {
+    aggn_consegnato();   // v29: il primo DATA consegnato conferma un firmware nuovo
+    configChiedi();
+  }
 }
 
 // La richiesta di configurazione (v24): sveglio dopo ogni DATA, in sonno
@@ -1209,6 +1225,12 @@ static void configStato(link_message_t& stato) {
   // v27: l'impronta delle credenziali WiFi e il numero di versione, nel name
   // della richiesta (contratto in EspNowLink.h). Accende LINK_CFG_SA_WIFI.
   Link_CfgReqSetExt(&stato, wcfg_impronta(), (uint8_t)atoi(FW_VERSION + 1));
+  // v29: la scheda, l'esito dell'ultimo aggiornamento e la versione scartata
+  // (contratto in EspNowLink.h). DOPO SetExt, che azzera il campo.
+  stato.name[5] = (char)NODO_VARIANTE_NUM;
+  stato.name[6] = (char)aggn_esito();
+  stato.name[7] = (char)aggn_scartata();
+  stato.battery_mv |= LINK_CFG_SA_AGGIORNARSI;
 }
 
 // Credenziali arrivate dall'hub insieme alla risposta (v27): il tag GCM e'
@@ -1291,6 +1313,22 @@ static void configApplica(const link_message_t& r) {
                 (unsigned long)soglia, sonno ? "si" : "no");
 
   if (r.battery_mv & LINK_CFG_AZ_AZZERA) s_azzeraChiesto = true;
+
+  // Aggiornati (v29): IP dell'hub e numero della versione nel name, mai
+  // insieme a un nome nuovo. Si annota in NVS; il nodo che dorme si riavvia
+  // nella veglia col WiFi (come per "riavvia"), quello sveglio aggiorna dal
+  // loop(). La revisione e' gia' scritta: niente secondo riavvio.
+  if ((r.battery_mv & LINK_CFG_AZ_AGGIORNATI) && !(r.battery_mv & LINK_CFG_NOME)) {
+    const uint8_t ip[4] = { (uint8_t)r.name[0], (uint8_t)r.name[1], (uint8_t)r.name[2], (uint8_t)r.name[3] };
+    const uint16_t numero = (uint8_t)r.name[4] | ((uint16_t)(uint8_t)r.name[5] << 8);
+    aggn_chiedi(ip, numero);
+    if (s_sleepOn) {
+      Serial.println(F("[config] aggiornamento chiesto dall'hub: riparto con il WiFi"));
+      s_rtcMagic = 0;
+      delay(100);
+      ESP.restart();
+    }
+  }
 
   // Dissociati (v26). L'hub dimentica questo nodo solo quando vede la
   // revisione confermata, quindi PRIMA si conferma -- con una richiesta che
@@ -2068,6 +2106,7 @@ void setup() {
   // Al risveglio non si paga nemmeno l'attesa del monitor qui sotto - tre
   // secondi sono piu' di quanto duri tutto il ciclo di un risveglio.
   bootDiagBegin();
+  aggn_begin(FW_VERSION);   // v29: tornato indietro? da verificare? (anche al risveglio)
   // Le credenziali (v27) prima di scegliere la strada: anche il risveglio ne
   // ha bisogno, per l'impronta nella richiesta di configurazione.
   wcfg_begin();
@@ -2140,6 +2179,7 @@ void loop() {
   esp_task_wdt_reset();   // il giro e' vivo
   net_loop();          // ArduinoOTA + richieste web: a OGNI giro, o l'OTA muore
   runPendingCmd();     // dopo net_loop(): la risposta HTTP e' gia' partita
+  aggn_loop();         // v29: aggiornamento chiesto dall'hub (se c'e', blocca e riavvia)
   handleSerial();
   hub_loop();          // ESP-NOW: HELLO finche' non associato all'hub
 

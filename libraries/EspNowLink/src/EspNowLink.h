@@ -403,6 +403,12 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
                                             adottare. Piu' di LINK_NAME_LEN - 1 = 15
                                             caratteri non arrivano interi nei DATA:
                                             l'hub non ne chiede di piu' lunghi */
+#define LINK_CFG_SA_AGGIORNARSI 0x0020u  /* capacita' (richiesta): sa aggiornarsi dall'hub
+                                            (voce 48, 2026-12-13) */
+#define LINK_CFG_AZ_AGGIORNATI 0x0800u   /* azione: scarica il firmware dall'hub in WiFi.
+                                            In name: [0..3] IPv4 dell'hub, [4..5] numero
+                                            della versione (uint16 LE). Mai insieme a
+                                            LINK_CFG_NOME, che usa lo stesso campo */
 
 /* -------------------------------------------------------------------------
  *  LE CREDENZIALI DEL WIFI (2026-12-12, link_wifi.cpp)
@@ -415,6 +421,8 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
  *  (l'hub riconosce il nodo dal MAC), c'e'
  *    name[0..3] = impronta delle credenziali del nodo (uint32 LE, 0 = nessuna)
  *    name[4]    = numero di versione del firmware del nodo (0 = non detto)
+ *    name[5..7] = dell'app (MeteoNode_C3 v29: variante della scheda, esito
+ *                 dell'ultimo aggiornamento, versione scartata)
  *  e la richiesta porta LINK_CFG_SA_WIFI. Senza quel bit l'hub non legge il
  *  campo: un nodo vecchio ci mette il suo nome. Per lo stesso motivo una
  *  CONFIG_REQ non aggiorna il nome del peer sull'hub.

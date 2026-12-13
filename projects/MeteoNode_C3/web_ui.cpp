@@ -1,3 +1,4 @@
+#include "aggiorna_nodo.h"
 #include "web_ui.h"
 #include "net_ota.h"
 #include "forecast.h"
@@ -541,6 +542,11 @@ static void handleStato() {
     j += F(",\"wifi_impronta\":\""); j += imp; j += '"';
     j += F(",\"wifi_prec\":"); j += wcfg_ha_prec() ? "true" : "false";
     j += F(",\"wifi_usa_prec\":"); j += wcfg_usa_prec() ? "true" : "false"; }
+  // L'aggiornamento dall'hub (v29, aggiorna_nodo.h).
+  j += F(",\"agg_variante\":\"" NODO_VARIANTE_ID "\"");
+  j += F(",\"agg_esito\":\""); j += aggn_esito_testo(aggn_esito()); j += '"';
+  j += F(",\"agg_scartata\":"); j += aggn_scartata();
+  j += F(",\"agg_da_verificare\":"); j += aggn_da_verificare() ? "true" : "false";
   j += F(",\"config_ogni\":"); j += s.cfg_ogni;
   j += F(",\"config_soglia_mv\":"); j += s.cfg_soglia_mv;
   j += F(",\"hello_ok\":");     j += s.hello_ok;

@@ -4,6 +4,10 @@
 #include "net_ota.h"      // net_server(), net_webAuthOk(), net_isConnected()
 #include "web_ui.h"       // app_fw_version(), app_evento()
 #include "rtc_time.h"
+#include "sd_logger.h"    // sd_mounted(): i file dei nodi stanno sulla SD
+#include "nodi_config.h"  // nodicfg_fw_minimo(): serve scaricare per qualcuno?
+
+#include <SD.h>
 
 #include <WiFi.h>
 #include <NetworkClientSecure.h>
@@ -66,6 +70,14 @@ static char     s_esitoInst[120] = "";
 static int      s_ultimaNotte = -1;
 static volatile bool s_chiestoControllo = false;
 static volatile bool s_chiestoInstalla  = false;
+
+// --- i nodi (v100) ---
+static const char* const NODO_VAR[AGG_NODO_VARIANTI] = { "meteonode-xiao-c3", "meteonode-doit" };
+static uint32_t s_nodoSdBin[AGG_NODO_VARIANTI] = {0};   // numero del .bin sulla SD
+static uint32_t s_nodoSdMan[AGG_NODO_VARIANTI] = {0};   // numero nel manifest sulla SD
+static char     s_nodoEsito[AGG_NODO_VARIANTI][80] = {};
+#define AGG_DIR "/aggiorna"
+
 
 // Una riga di diario che arriva prima dell'ora vera (il boot) aspetta qui:
 // app_evento() la butterebbe, e "tornato alla versione di prima" e' proprio
@@ -167,9 +179,9 @@ static bool campoNum(const String& o, const char* k, uint32_t* out) {
   *out = (uint32_t)strtoul(o.c_str() + p, nullptr, 10);
   return true;
 }
-static bool estraiVoce(const String& m, Voce& v) {
+static bool estraiVoceDi(const String& m, const char* id, Voce& v) {
   // Con le virgolette: "hub-senza" non deve trovare "hub-senza-sdext".
-  const int i = m.indexOf(String("\"") + HUB_VARIANTE_ID + "\"");
+  const int i = m.indexOf(String("\"") + id + "\"");
   if (i < 0) return false;
   const int a = m.indexOf('{', i);
   const int b = m.indexOf('}', a);
@@ -183,6 +195,142 @@ static bool estraiVoce(const String& m, Voce& v) {
          campoStr(o, "sha256", v.sha, sizeof(v.sha)) &&
          strlen(v.sha) == 64 && v.byte > 100000;
 }
+static bool estraiVoce(const String& m, Voce& v) { return estraiVoceDi(m, HUB_VARIANTE_ID, v); }
+
+// ---------------------------------------------------------------------
+//  I file dei nodi sulla SD (v100)
+// ---------------------------------------------------------------------
+static void nodoSalvaNum(const char* k, uint32_t v) {
+  Preferences p;
+  p.begin(NS, false);
+  if (p.getUInt(k, 0xFFFFFFFF) != v) p.putUInt(k, v);
+  p.end();
+}
+
+static bool scriviFileSd(const char* path, const String& dati) {
+  File f = SD.open(path, FILE_WRITE);
+  if (!f) return false;
+  const size_t n = f.print(dati);
+  f.close();
+  return n == dati.length();
+}
+
+// Scarica il .bin di un nodo sulla SD, passando da un .tmp: il file vero si
+// sostituisce solo se dimensione e SHA-256 tornano col manifest firmato.
+static bool scaricaNodo(int i, const Voce& v) {
+  char tmp[48], fin[48];
+  snprintf(fin, sizeof(fin), AGG_DIR "/%s.bin", NODO_VAR[i]);
+  snprintf(tmp, sizeof(tmp), AGG_DIR "/%s.tmp", NODO_VAR[i]);
+  const uint32_t t0 = millis();
+  NetworkClientSecure client;
+  preparaClient(client);
+  HTTPClient http;
+  preparaHttp(http);
+  if (!http.begin(client, v.url)) { snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "URL non valido"); return false; }
+  const int code = http.GET();
+  if (code != 200) {
+    snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "download: %s",
+             code < 0 ? HTTPClient::errorToString(code).c_str() : (String("HTTP ") + code).c_str());
+    http.end();
+    return false;
+  }
+  const int len = http.getSize();
+  if (len != (int)v.byte) { snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "dimensione diversa dal manifest"); http.end(); return false; }
+  File f = SD.open(tmp, FILE_WRITE);
+  if (!f) { snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "SD: non riesco a scrivere"); http.end(); return false; }
+  NetworkClient* st = http.getStreamPtr();
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+  static uint8_t buf[4096];
+  int letti = 0;
+  uint32_t ultimoDato = millis();
+  bool scritturaKo = false;
+  while (letti < len) {
+    esp_task_wdt_reset();
+    const size_t av = st->available();
+    if (av) {
+      size_t quanti = av < sizeof(buf) ? av : sizeof(buf);
+      if (quanti > (size_t)(len - letti)) quanti = len - letti;
+      const int n = st->readBytes(buf, quanti);
+      if (n > 0) {
+        mbedtls_sha256_update(&sha, buf, n);
+        if (f.write(buf, n) != (size_t)n) { scritturaKo = true; break; }
+        letti += n;
+        ultimoDato = millis();
+      }
+    } else {
+      if (!http.connected()) break;
+      if (millis() - ultimoDato > 20000) break;
+      delay(1);
+    }
+  }
+  http.end();
+  f.close();
+  uint8_t h[32];
+  mbedtls_sha256_finish(&sha, h);
+  mbedtls_sha256_free(&sha);
+  char hex[65];
+  for (int k = 0; k < 32; k++) snprintf(hex + k * 2, 3, "%02x", h[k]);
+  if (scritturaKo || letti != len || strcasecmp(hex, v.sha) != 0) {
+    SD.remove(tmp);
+    snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "%s", scritturaKo ? "SD: scrittura fallita"
+             : letti != len ? "download interrotto" : "impronta SHA-256 diversa dal manifest");
+    return false;
+  }
+  SD.remove(fin);
+  if (!SD.rename(tmp, fin)) { snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "SD: rename fallito"); return false; }
+  s_nodoSdBin[i] = v.numero;
+  char k[8]; snprintf(k, sizeof(k), "nb%d", i);
+  nodoSalvaNum(k, v.numero);
+  snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "%s pronta sulla SD (%lu s)", v.versione, (unsigned long)((millis() - t0) / 1000));
+  char d[96];
+  snprintf(d, sizeof(d), "%s %s scaricata per i nodi", NODO_VAR[i], v.versione);
+  ev("aggiornamento_nodi", d);
+  return true;
+}
+
+// Dopo un manifest con firma buona: lo copia sulla SD com'e' (i nodi ne
+// verificano la firma, quindi i byte devono essere QUELLI) e scarica i .bin
+// delle schede che hanno un nodo indietro.
+static void nodiDopoManifest(const String& man, const String& firma) {
+  if (!sd_mounted()) {
+    for (int i = 0; i < AGG_NODO_VARIANTI; i++) snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "SD non montata");
+    return;
+  }
+  if (!SD.exists(AGG_DIR)) SD.mkdir(AGG_DIR);
+  for (int i = 0; i < AGG_NODO_VARIANTI; i++) {
+    Voce v;
+    if (!estraiVoceDi(man, NODO_VAR[i], v)) { s_nodoSdMan[i] = 0; snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "non pubblicata"); continue; }
+    s_nodoSdMan[i] = v.numero;
+    if (v.numero == s_nodoSdBin[i]) { snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "%s pronta sulla SD", v.versione); continue; }
+    const uint32_t minimo = nodicfg_fw_minimo((uint8_t)(i + 1));
+    if (minimo == 0 || minimo >= v.numero) {
+      snprintf(s_nodoEsito[i], sizeof(s_nodoEsito[i]), "%s pubblicata, nessun nodo la aspetta", v.versione);
+      continue;
+    }
+    scaricaNodo(i, v);
+  }
+  if (!scriviFileSd(AGG_DIR "/manifest.json", man) || !scriviFileSd(AGG_DIR "/manifest.sig", firma)) {
+    for (int i = 0; i < AGG_NODO_VARIANTI; i++) s_nodoSdMan[i] = 0;
+  }
+  for (int i = 0; i < AGG_NODO_VARIANTI; i++) {
+    char k[8]; snprintf(k, sizeof(k), "nm%d", i);
+    nodoSalvaNum(k, s_nodoSdMan[i]);
+  }
+}
+
+const char* aggiorna_nodo_variante_id(uint8_t variante) {
+  return (variante >= 1 && variante <= AGG_NODO_VARIANTI) ? NODO_VAR[variante - 1] : nullptr;
+}
+uint32_t aggiorna_nodo_pronto(uint8_t variante) {
+  if (variante < 1 || variante > AGG_NODO_VARIANTI || !sd_mounted()) return 0;
+  const int i = variante - 1;
+  return (s_nodoSdBin[i] && s_nodoSdBin[i] == s_nodoSdMan[i]) ? s_nodoSdBin[i] : 0;
+}
+uint8_t aggiorna_modo()      { return s_modo; }
+uint8_t aggiorna_ora_notte() { return s_oraNotte; }
+void    aggiorna_chiedi_controllo() { s_chiestoControllo = true; }
 
 static void controlla() {
   const uint32_t t0 = millis();
@@ -207,6 +355,7 @@ static void controlla() {
     ev("aggiornamento_rifiutato", "manifest con firma non valida: ignorato");
     return;
   }
+  nodiDopoManifest(man, firma);   // v100: i nodi, prima della voce dell'hub
   Voce v;
   if (!estraiVoce(man, v)) {
     s_haDisp = false;
@@ -362,6 +511,17 @@ static void handleStato() {
     j += "{\"versione\":"; jsonStr(j, s_disp.versione);
     j += ",\"byte\":"; j += s_disp.byte; j += '}';
   } else j += "null";
+  j += ",\"nodi\":[";
+  for (int i = 0; i < AGG_NODO_VARIANTI; i++) {
+    if (i) j += ',';
+    j += "{\"variante\":"; jsonStr(j, NODO_VAR[i]);
+    j += ",\"pronta\":"; j += aggiorna_nodo_pronto(i + 1);
+    j += ",\"sd_bin\":"; j += s_nodoSdBin[i];
+    j += ",\"sd_manifest\":"; j += s_nodoSdMan[i];
+    j += ",\"esito\":"; jsonStr(j, s_nodoEsito[i]);
+    j += '}';
+  }
+  j += ']';
   j += ",\"manifest\":"; jsonStr(j, AGGIORNA_URL_BASE "manifest.json");
   j += '}';
   srv.send(200, "application/json", j);
@@ -416,6 +576,22 @@ static void handleInstalla() {
 
 // ---------------------------------------------------------------------
 
+// I file per i nodi, SENZA autenticazione: sono gli stessi pubblicati su
+// GitHub, e il nodo ne verifica firma e impronta. Solo questi quattro nomi.
+static void serviFileNodo(const char* path, const char* tipo) {
+  WebServer& srv = net_server();
+  if (!sd_mounted()) { srv.send(503, "text/plain", "SD non montata"); return; }
+  File f = SD.open(path, FILE_READ);
+  if (!f) { srv.send(404, "text/plain", "non c'e'"); return; }
+  // 1,2 MB a un nodo in LAN: qualche secondo, il budget e' largo.
+  web_stream_file(f, tipo, 120000);
+  f.close();
+}
+static void handleNodoManifest() { serviFileNodo(AGG_DIR "/manifest.json", "application/json"); }
+static void handleNodoFirma()    { serviFileNodo(AGG_DIR "/manifest.sig", "text/plain"); }
+static void handleNodoBinC3()    { serviFileNodo(AGG_DIR "/meteonode-xiao-c3.bin", "application/octet-stream"); }
+static void handleNodoBinDoit()  { serviFileNodo(AGG_DIR "/meteonode-doit.bin", "application/octet-stream"); }
+
 void aggiorna_begin() {
   Preferences p;
   p.begin(NS, false);
@@ -423,6 +599,12 @@ void aggiorna_begin() {
   s_ogniH    = p.getUChar("ogni_h", 6);
   s_oraNotte = p.getUChar("ora", 3);
   s_scartata = p.getUInt("scartata", 0);
+  for (int i = 0; i < AGG_NODO_VARIANTI; i++) {
+    char k[8];
+    snprintf(k, sizeof(k), "nb%d", i); s_nodoSdBin[i] = p.getUInt(k, 0);
+    snprintf(k, sizeof(k), "nm%d", i); s_nodoSdMan[i] = p.getUInt(k, 0);
+    strlcpy(s_nodoEsito[i], "mai controllato da questo avvio", sizeof(s_nodoEsito[i]));
+  }
   const uint32_t attesa = p.getUInt("attesa", 0);
   s_mio = numeroDi(app_fw_version());
 
@@ -449,6 +631,10 @@ void aggiorna_begin() {
   srv.on("/api/aggiorna",           HTTP_POST, handleSet);
   srv.on("/api/aggiorna/controlla", HTTP_POST, handleControlla);
   srv.on("/api/aggiorna/installa",  HTTP_POST, handleInstalla);
+  srv.on("/aggiorna/manifest.json",         HTTP_GET, handleNodoManifest);
+  srv.on("/aggiorna/manifest.sig",          HTTP_GET, handleNodoFirma);
+  srv.on("/aggiorna/meteonode-xiao-c3.bin", HTTP_GET, handleNodoBinC3);
+  srv.on("/aggiorna/meteonode-doit.bin",    HTTP_GET, handleNodoBinDoit);
   Serial.printf("[aggiorna] %s v%u, modo %u%s\n", HUB_VARIANTE_ID, (unsigned)s_mio, (unsigned)s_modo,
                 s_daValidare ? ", DA VERIFICARE" : "");
 }

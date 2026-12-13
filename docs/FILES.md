@@ -1290,6 +1290,15 @@ arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32C3:PartitionScheme=min_spiffs"
 arduino-cli compile --fqbn "esp32:esp32:esp32doit-devkit-v1" --libraries libraries projects/MeteoNode_C3
 ```
 
+#### `aggiorna_nodo.h/.cpp` e `aggiorna_chiave.h` (da `v29`)
+
+L'aggiornamento dall'hub (voce 48): `aggn_chiedi()` dalla risposta con
+`LINK_CFG_AZ_AGGIORNATI`, `aggn_loop()` scarica in LAN manifest, firma e
+`.bin`, verifica firma ECDSA e SHA-256, scrive con `Update`; `aggn_consegnato()`
+conferma il firmware al primo DATA consegnato (rollback del bootloader
+altrimenti). `aggiorna_chiave.h` è una **copia** di quella dell'hub, e deve
+restarlo (`tools/pubblica.py` lo controlla).
+
 #### `MeteoNode_C3.ino`
 
 Misura, previsione, comandi da seriale e da web, e il ciclo di deep sleep.

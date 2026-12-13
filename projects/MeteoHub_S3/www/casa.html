@@ -240,6 +240,8 @@
  <div class="riga"><input type="checkbox" id="impAzzera"><label for="impAzzera" style="margin:0;color:var(--tx)">Azzera i contatori del nodo (risvegli, consegne, letture)</label></div>
  <div class="riga"><input type="checkbox" id="impRiavvia"><label for="impRiavvia" style="margin:0;color:var(--tx)">Riavvia il nodo appena riceve le impostazioni</label></div>
  <div class="aiuto">Un nodo a batteria, riavviato, resta raggiungibile in rete per 5 minuti.</div>
+ <div id="impAggR"><div class="riga"><input type="checkbox" id="impAgg"><label for="impAgg" id="impAggT" style="margin:0;color:var(--tx)">Aggiorna il firmware</label></div>
+ <div class="aiuto">Il nodo lo scarica dall&rsquo;hub e lo verifica; se non parte torna da solo alla versione di prima.</div></div>
  </div>
  <div class="bottoni">
   <button class="btn" value="annulla" type="submit">Chiudi</button>
@@ -532,8 +534,10 @@ let IMP=null, impTimer=null;
 const durataTesto=s=>s<90?Math.round(s)+' secondi':s<5400?Math.round(s/60)+' minuti':Math.round(s/3600*10)/10+' ore';
 function impStato(c){
   const alt='<br>Altitudine: '+c.altitudine_m+' m'+(c.altitudine_propria?' (sua).':' (quella generale).');
+  const agg=c.sa_aggiornarsi?'<br>Firmware v'+c.fw+(c.agg_pronta>c.fw?', disponibile la v'+c.agg_pronta:', aggiornato')
+    +(c.aggiorna?' \u2014 <b>aggiornamento in coda</b>':'')+'. Ultimo aggiornamento: '+esc(c.agg_esito)+'.':'';
   const rin=c.nome_nuovo?'<br><b>Rinomina in '+esc(c.nome_nuovo)+':</b> lo storico si sposta quando il nodo si presenta col nome nuovo.':'';
-  return impStato1(c)+rin+alt;
+  return impStato1(c)+rin+agg+alt;
 }
 function impStato1(c){
   if(!c.noto) return 'Questo nodo non riceve impostazioni dall\u2019hub (firmware vecchio): qui si cambia solo l\u2019altitudine.';
@@ -567,6 +571,9 @@ function impMostra(c){
   impOgni(c.ogni);
   $('impRiavvia').checked=false;
   $('impAzzera').checked=false;
+  $('impAgg').checked=false;
+  $('impAggR').hidden=!!c.aggiorna_no;
+  $('impAggT').textContent='Aggiorna il firmware alla v'+(c.agg_pronta||'?');
   impVisibili();
 }
 // Le scelte di N dicono il TEMPO, non il numero: "una volta l'ora" si capisce,
@@ -609,6 +616,7 @@ $('impSalva').onclick=async()=>{
     q.set('intervallo',int); q.set('ogni',ogni); q.set('sonno',sonno?1:0); q.set('soglia_mv',$('impSoglia').value);
     if($('impRiavvia').checked) q.set('riavvia','1');
     if($('impAzzera').checked) q.set('azzera','1');
+    if($('impAgg').checked) q.set('aggiorna','1');
     const nome=$('impNome').value.trim();
     if(IMP.sa_nome&&nome&&nome!==(IMP.nome_nuovo||IMP.nodo)) q.set('nome',nome);
   }
