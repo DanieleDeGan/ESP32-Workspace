@@ -226,7 +226,10 @@
 //       senza auth su /aggiorna/. Azione LINK_CFG_AZ_AGGIORNATI col suo IP:
 //       di notte (un'ora dopo la sua, nel modo "notte", batteria >= 3,7 V) o
 //       dal pulsante. Il nodo verifica firma e SHA-256 da se'.
-static const char FW_VERSION[] = "v100";
+// v101 (2026-12-14) — il diario dice QUALE nodo: l'esito di un aggiornamento
+//       era "nodo v32: aggiornato e confermato", ora "<nome>: v32 ...".
+//       nomeDiMac() in nodi_config.cpp (il MAC se il nodo non e' nel registro).
+static const char FW_VERSION[] = "v101";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

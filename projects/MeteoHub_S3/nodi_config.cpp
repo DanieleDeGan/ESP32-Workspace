@@ -274,6 +274,17 @@ void nodicfg_begin() {
   }
 }
 
+// Il nome con cui il registro conosce un MAC, per le righe del diario; se il
+// nodo non c'e' (registro appena azzerato) il MAC, che e' comunque univoco.
+// remote_get() copia e basta: si puo' chiamare anche da dentro remote_loop().
+static void nomeDiMac(const uint8_t mac[6], char* out, size_t n) {
+  for (int i = 0; i < remote_count(); i++) {
+    RemoteNode r;
+    if (remote_get(i, &r) && memcmp(r.mac, mac, 6) == 0) { snprintf(out, n, "%s", r.nome); return; }
+  }
+  snprintf(out, n, "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
 void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
   Voce* v = trova(mac, true);
   if (!v) return;
@@ -290,8 +301,9 @@ void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
   if (c.saAggiornarsi) {
     const uint8_t esito = (uint8_t)req.name[6];
     if (c.variante && esito != c.aggEsito && esito != 0) {
-      char d[96];
-      snprintf(d, sizeof(d), "nodo v%u: %s", (unsigned)c.fw, aggEsitoTesto(esito));
+      char nome[24], d[112];
+      nomeDiMac(mac, nome, sizeof(nome));
+      snprintf(d, sizeof(d), "%s: v%u %s", nome, (unsigned)c.fw, aggEsitoTesto(esito));
       app_evento("aggiornamento_nodo", d);
     }
     c.variante    = (uint8_t)req.name[5];
@@ -515,11 +527,8 @@ void nodicfg_loop() {
   s_daDimenticareOk = false;
   uint8_t mac[6];
   memcpy(mac, s_daDimenticare, 6);
-  char nome[24] = "?";
-  for (int i = 0; i < remote_count(); i++) {
-    RemoteNode n;
-    if (remote_get(i, &n) && memcmp(n.mac, mac, 6) == 0) { snprintf(nome, sizeof(nome), "%s", n.nome); break; }
-  }
+  char nome[24];
+  nomeDiMac(mac, nome, sizeof(nome));
   const bool ok = remote_forget(mac);
   nodicfg_dimentica(mac);
   char d[80];
