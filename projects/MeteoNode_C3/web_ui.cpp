@@ -305,7 +305,8 @@ function aggiorna(){
 
     si('dp',  n(d.dewpoint)+' &deg;C');
     si('pst', n(d.press,1)+' hPa');
-    si('tb',  n(d.temp_bmp)+' &deg;C');
+    if(d.bmp_t_guasta) si('tb','guasta: la pressione usa la T dell\'AHT20','warn');
+    else si('tb',  n(d.temp_bmp)+' &deg;C');
     if(d.temp_aht!==null && d.temp_bmp!==null){
       var dtv=Math.abs(d.temp_aht-d.temp_bmp);
       si('dt', n(dtv,2)+' &deg;C', dtv>2?'warn':'');
@@ -479,6 +480,7 @@ static void handleStato() {
   j += F(",\"bmp_ok\":");        j += s.bmp_ok ? F("true") : F("false");
   j += F(",\"bmp_addr\":");      j += s.bmp_addr;
   j += F(",\"bmp_chip_id\":");   j += s.bmp_chip_id;
+  j += F(",\"bmp_t_guasta\":");  j += s.bmp_t_guasta ? F("true") : F("false");
   j += F(",\"temp_aht\":");      j += numOrNull(s.temp_aht);
   j += F(",\"hum\":");           j += numOrNull(s.hum);
   j += F(",\"temp_bmp\":");      j += numOrNull(s.temp_bmp);

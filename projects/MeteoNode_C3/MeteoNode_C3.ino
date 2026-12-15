@@ -229,7 +229,13 @@
 //   v2  2026-08-22  storico 24 h in RAM + grafici, previsione dal trend
 //                   barometrico a 3 ore, intervallo e altitudine da pagina web
 //   v1  2026-08-22  bring-up del sensore, web UI, OTA
-static const char FW_VERSION[] = "v32";
+//   v33 2026-12-14  BMP280 con la TEMPERATURA GUASTA (registro sempre a 0,
+//                   trovato su un modulo nuovo): la pressione si compensa
+//                   con la temperatura dell'AHT20 della stessa basetta.
+//                   Provato: 1019,5 hPa contro 1019,6 del nodo accanto.
+//                   Sui moduli sani non cambia niente. bmp_t_guasta in
+//                   /api/stato.
+static const char FW_VERSION[] = "v33";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -383,6 +389,15 @@ static bool     s_ahtOk       = false;
 static bool     s_bmpOk       = false;
 static uint8_t  s_bmpAddr     = 0;
 static uint8_t  s_bmpChipId   = 0;
+// v33: coefficienti di calibrazione del BMP280, letti a mano (Adafruit li
+// tiene privati), per compensare la pressione con una temperatura data da
+// fuori quando quella del chip e' guasta. s_bmpTGuasta resta vero fino al
+// riavvio: un chip con quel registro rotto non guarisce.
+static uint16_t s_bmpT1 = 0, s_bmpP1 = 0;
+static int16_t  s_bmpT2 = 0, s_bmpT3 = 0, s_bmpP2 = 0, s_bmpP3 = 0, s_bmpP4 = 0,
+                s_bmpP5 = 0, s_bmpP6 = 0, s_bmpP7 = 0, s_bmpP8 = 0, s_bmpP9 = 0;
+static bool     s_bmpCalOk    = false;
+static bool     s_bmpTGuasta  = false;
 static uint8_t  s_failStreak  = 0;
 static uint32_t s_reads       = 0;
 static uint32_t s_readErrors  = 0;
@@ -917,6 +932,51 @@ static uint8_t i2cScan() {
 // Serve a distinguere il modulo atteso dal clone: se qui esce 0x60 il chip e'
 // un BME280 e Adafruit_BMP280::begin() fallisce, ma il modulo non e' rotto -
 // basta cambiare libreria (Adafruit BME280) e si guadagna una seconda umidita'.
+// Legge i 24 byte di calibrazione (0x88-0x9F, little endian).
+static bool bmpLeggiCalibrazione(uint8_t addr) {
+  uint8_t c[24];
+  Wire.beginTransmission(addr);
+  Wire.write(0x88);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(addr, (uint8_t)24) != 24) return false;
+  for (uint8_t i = 0; i < 24; i++) c[i] = Wire.read();
+  auto u16 = [&](uint8_t i) { return (uint16_t)(c[i] | (c[i + 1] << 8)); };
+  s_bmpT1 = u16(0);  s_bmpT2 = (int16_t)u16(2);  s_bmpT3 = (int16_t)u16(4);
+  s_bmpP1 = u16(6);  s_bmpP2 = (int16_t)u16(8);  s_bmpP3 = (int16_t)u16(10);
+  s_bmpP4 = (int16_t)u16(12); s_bmpP5 = (int16_t)u16(14); s_bmpP6 = (int16_t)u16(16);
+  s_bmpP7 = (int16_t)u16(18); s_bmpP8 = (int16_t)u16(20); s_bmpP9 = (int16_t)u16(22);
+  return s_bmpP1 != 0;   // P1 = 0 farebbe dividere per zero: calibrazione inutile
+}
+
+// Pressione in hPa dal registro grezzo, compensata con una temperatura data
+// da fuori (t_fine = T * 5120, l'inverso di T = t_fine / 5120 del datasheet).
+// Formula a 64 bit del datasheet BMP280, par. 3.11.3. NAN se non si puo'.
+static float bmpPressioneConT(float tC) {
+  if (!s_bmpCalOk || isnan(tC)) return NAN;
+  uint8_t d[3];
+  Wire.beginTransmission(s_bmpAddr);
+  Wire.write(0xF7);
+  if (Wire.endTransmission(false) != 0) return NAN;
+  if (Wire.requestFrom(s_bmpAddr, (uint8_t)3) != 3) return NAN;
+  for (uint8_t i = 0; i < 3; i++) d[i] = Wire.read();
+  const int32_t adcP = ((int32_t)d[0] << 12) | ((int32_t)d[1] << 4) | (d[2] >> 4);
+  if (adcP == 0x80000) return NAN;   // misura saltata
+  const int32_t tFine = (int32_t)lroundf(tC * 5120.0f);
+  int64_t v1 = (int64_t)tFine - 128000;
+  int64_t v2 = v1 * v1 * (int64_t)s_bmpP6;
+  v2 = v2 + ((v1 * (int64_t)s_bmpP5) << 17);
+  v2 = v2 + (((int64_t)s_bmpP4) << 35);
+  v1 = ((v1 * v1 * (int64_t)s_bmpP3) >> 8) + ((v1 * (int64_t)s_bmpP2) << 12);
+  v1 = ((((int64_t)1) << 47) + v1) * ((int64_t)s_bmpP1) >> 33;
+  if (v1 == 0) return NAN;
+  int64_t p = 1048576 - adcP;
+  p = (((p << 31) - v2) * 3125) / v1;
+  v1 = (((int64_t)s_bmpP9) * (p >> 13) * (p >> 13)) >> 25;
+  v2 = (((int64_t)s_bmpP8) * p) >> 19;
+  p = ((p + v1 + v2) >> 8) + (((int64_t)s_bmpP7) << 4);
+  return (float)(p / 256.0 / 100.0);
+}
+
 static uint8_t readChipId(uint8_t addr) {
   Wire.beginTransmission(addr);
   Wire.write(0xD0);
@@ -979,6 +1039,7 @@ static void sensorsBegin() {
     if (bmp.begin(addr)) {
       s_bmpOk = true;
       s_bmpAddr = addr;
+      s_bmpCalOk = bmpLeggiCalibrazione(addr);
     }
   }
   Serial.print(F("  BMP280 : "));
@@ -1093,8 +1154,20 @@ static void readAndPrint() {
   }
   if (s_bmpOk) {
     tBmp = bmp.readTemperature();
-    hPa = bmp.readPressure() / 100.0f;
-    bmpRead = !isnan(tBmp) && !isnan(hPa) && hPa > 300.0f && hPa < 1200.0f;
+    // v33: una temperatura impossibile vuol dire registro guasto (visto su un
+    // modulo nuovo: sempre 0, cioe' -146,7 C), e la pressione che la libreria
+    // ne ricava e' sbagliata di 240 hPa. Si ricompensa con quella dell'AHT20,
+    // che sta a pochi millimetri; senza AHT20 la pressione non si dichiara.
+    if (isnan(tBmp) || tBmp < -40.0f || tBmp > 85.0f) {
+      if (!s_bmpTGuasta) Serial.println(F("  BMP280: temperatura guasta, pressione compensata con l'AHT20"));
+      s_bmpTGuasta = true;
+      tBmp = NAN;
+      hPa = ahtRead ? bmpPressioneConT(tAht) : NAN;
+      bmpRead = !isnan(hPa) && hPa > 300.0f && hPa < 1200.0f;
+    } else {
+      hPa = bmp.readPressure() / 100.0f;
+      bmpRead = !isnan(hPa) && hPa > 300.0f && hPa < 1200.0f;
+    }
   }
 
   Serial.printf("[%7.1f s] ", millis() / 1000.0f);
@@ -1375,6 +1448,7 @@ void app_get_snapshot(app_snapshot_t &out) {
   out.bmp_ok      = s_bmpOk;
   out.bmp_addr    = s_bmpAddr;
   out.bmp_chip_id = s_bmpChipId;
+  out.bmp_t_guasta = s_bmpTGuasta;
 
   out.has_reading = s_hasReading;
   out.temp_aht    = s_tempAht;

@@ -56,6 +56,9 @@ struct app_snapshot_t {
   bool     bmp_ok;
   uint8_t  bmp_addr;       // 0x76 o 0x77, 0 se non trovato
   uint8_t  bmp_chip_id;    // 0x58 = BMP280, 0x60 = BME280, 0 = non letto
+  bool     bmp_t_guasta;   // v33: la temperatura del BMP280 legge un valore
+                           // impossibile, e la pressione si compensa con
+                           // quella dell'AHT20 (stessa basetta)
 
   // ultima lettura valida
   bool     has_reading;
