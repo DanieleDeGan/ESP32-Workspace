@@ -338,7 +338,7 @@ nav{margin:1.6rem 0 .5rem;display:flex;flex-wrap:wrap;gap:.4rem 1rem;font-size:.
     <table id="tblNodi">
       <thead><tr>
         <th>nodo</th><th>ultimo</th><th>cadenza</th><th>pacchetti</th><th>persi</th>
-        <th>seq</th><th>riavvii</th><th>batteria</th><th>buchi oggi</th><th></th>
+        <th>seq</th><th>riavvii</th><th>batteria</th><th>segnale</th><th>buchi oggi</th><th></th>
       </tr></thead>
       <tbody></tbody>
     </table>
@@ -892,7 +892,7 @@ function buchiDelGiorno(righe){
 
 function renderTabella(){
   const tb = $('tblNodi').querySelector('tbody');
-  if (!NODI.length){ tb.innerHTML = '<tr><td colspan="10" class="muted">nessun nodo</td></tr>'; return; }
+  if (!NODI.length){ tb.innerHTML = '<tr><td colspan="11" class="muted">nessun nodo</td></tr>'; return; }
   tb.innerHTML = NODI.map(n => {
     const righe = SERIE[n.nome] || [];
     const buchi = buchiDelGiorno(righe);
@@ -908,6 +908,10 @@ function renderTabella(){
       '<td class="num">' + (n.seq||0) + '</td>' +
       '<td class="num">' + (n.riavvii||0) + '</td>' +
       '<td class="num">' + batt + '</td>' +
+      // Il segnale con cui l'HUB sente il nodo (hub v102): la media, e
+      // l'ultimo valore sotto. Sotto -80 dBm il nodo passa a tratti.
+      '<td class="num ' + (n.rssi_medio == null ? '' : n.rssi_medio < -80 ? 'badv' : n.rssi_medio < -70 ? 'warnv' : 'okv') + '">' +
+        (n.rssi_medio == null ? '—' : n.rssi_medio + ' dBm<div class="muted">ultimo ' + n.rssi + '</div>') + '</td>' +
       '<td class="num ' + (buchi ? 'warnv' : '') + '">' + (righe.length ? buchi : '—') + '</td>' +
       '<td><button class="danger" data-dimentica="' + esc(n.mac) + '">dimentica</button></td>' +
     '</tr>';

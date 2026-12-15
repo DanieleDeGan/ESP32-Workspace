@@ -86,6 +86,7 @@
 #include <Preferences.h>   // boot_count: l'unico contatore che sopravvive al riavvio
 #include <EspNowLink.h>    // ESPNOW_LINK_CHANNEL_CURRENT
 #include "remote_nodes.h"
+#include "rssi_nodi.h"      // RSSI dei nodi associati (v102)
 #include "meteo_calc.h"
 #include "icone.h"  // hub ESP-NOW, trapiantato da projects/EnvNode_C3/
 #include "forecast.h"      // i nomi TREND_*: remote_nodes.h non lo include
@@ -229,7 +230,12 @@
 // v101 (2026-12-14) — il diario dice QUALE nodo: l'esito di un aggiornamento
 //       era "nodo v32: aggiornato e confermato", ora "<nome>: v32 ...".
 //       nomeDiMac() in nodi_config.cpp (il MAC se il nodo non e' nel registro).
-static const char FW_VERSION[] = "v101";
+// v102 (2026-12-15) — l'RSSI dei nodi ASSOCIATI in /api/nodi e su /nodi
+//       (rssi, rssi_medio, rssi_eta_s, rssi_campioni). Il wrapper Arduino di
+//       ESP-NOW lo butta prima di onReceive(), quindi rssi_nodi.cpp ascolta la
+//       radio in modalita' promiscua (solo frame di gestione) e tiene quello
+//       dei MAC del registro: il percorso dei DATA non si tocca.
+static const char FW_VERSION[] = "v102";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -4433,6 +4439,7 @@ void loop()
   // loro. remote_loop() preleva i DATA dal driver — se non gira, i pacchetti
   // arrivano alla radio e nessuno li raccoglie.
   remote_loop();
+  rssi_loop();      // l'ascolto dell'RSSI: ogni 5 s, e lo riaccende se il WiFi l'ha spento
   nodicfg_loop();   // le dissociazioni confermate: fuori da remote_loop()
   diarioNodi();
   t = faseFine("nodi", t);

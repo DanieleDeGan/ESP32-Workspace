@@ -20,6 +20,7 @@
 #include "remote_nodes.h"
 #include "nodi_config.h"   // "dimentica" diventa una dissociazione (v95)
 #include "meteo_calc.h"   // rugiada, humidex, acqua nell'aria in /api/nodi
+#include "rssi_nodi.h"    // RSSI dei nodi associati, ascoltato dalla radio (v102)
 #include <EspNowLink.h>    // Link_Hub_Unknown(): l'ascolto di /api/pairing/ascolto
 #include "forecast.h"
 #include "sd_logger.h"
@@ -361,7 +362,7 @@ static void handleApiNodi() {
 
   const int n = remote_count();
   String json;
-  json.reserve(160 + 480 * n);   // cresciuta con intervallo_campioni, seq_assurdi e i tre delta_t
+  json.reserve(160 + 560 * n);   // cresciuta con intervallo_campioni, seq_assurdi, i tre delta_t e l RSSI (v102)
   json += '{';
   json += "\"attivo\":";  json += (remote_ready() ? "true" : "false"); json += ',';
   // Il canale non e' una proprieta' di ESP-NOW ma dell'AP a cui siamo
@@ -423,6 +424,18 @@ static void handleApiNodi() {
     // cadenza si impara solo dai pacchetti in sequenza, perche' un delta
     // misurato a cavallo di un buco non e' un periodo.
     json += "\"intervallo_campioni\":" + String(r.intervalloCampioni) + ",";
+    // Il segnale con cui l'HUB sente il nodo (v102, rssi_nodi.cpp): l'ultimo
+    // frame, la media mobile e da quanti secondi. `null` finche' non se n'e'
+    // sentito nessuno: un nodo a batteria appena associato, o l'ascolto spento.
+    {
+      int8_t ult = 0, med = 0; uint32_t eta = 0, cnt = 0;
+      if (rssi_get(r.mac, &ult, &med, &eta, &cnt)) {
+        json += "\"rssi\":" + String((int)ult) + ",\"rssi_medio\":" + String((int)med) +
+                ",\"rssi_eta_s\":" + String(eta) + ",\"rssi_campioni\":" + String(cnt) + ",";
+      } else {
+        json += "\"rssi\":null,\"rssi_medio\":null,\"rssi_eta_s\":null,\"rssi_campioni\":0,";
+      }
+    }
     // La configurazione dall'hub, passo 1: quanto ci mette l'hub a rispondere
     // (vedi RemoteNode). `null` finche' il nodo non ha mai chiesto, o non ha
     // ancora riportato una latenza.
@@ -1273,6 +1286,14 @@ function meteo(n){
  r+=' &middot; variazione 3 h: '+(n.delta_3h>0?'+':'')+num(n.delta_3h,1)+' hPa</p>';
  return r+'<p class="prev"><b>'+esc(n.trend)+'</b> &mdash; '+esc(n.previsione)+'</p>';
 }
+// Il segnale con cui l'hub sente il nodo (v102). Le soglie sono le solite del
+// WiFi: un nodo a -85 passa a tratti, ed e' quello che serve sapere.
+function segnale(n){
+ if(n.rssi===null||n.rssi===undefined)return '<p class="muted">segnale all\'hub: non ancora misurato</p>';
+ const m=n.rssi_medio, g=m>=-60?'ottimo':m>=-70?'buono':m>=-80?'discreto':'debole';
+ return '<p class="muted">segnale all\'hub: <b'+(m<-80?' class="warn"':'')+'>'+m+' dBm</b> ('+g+')'+
+  ' &middot; ultimo '+n.rssi+' dBm, '+dur(n.rssi_eta_s)+' fa</p>';
+}
 function stato(n){
  if(!n.dati)return '<p class="muted">in attesa del primo DATA</p>';
  return '<p class="muted">ultimo: '+n.ultimo+' &middot; silenzio '+dur(n.silenzio_s)+
@@ -1291,6 +1312,7 @@ function render(d){
   ${stato(n)}
   <p class="muted">cadenza osservata: ${n.intervallo_s?dur(n.intervallo_s):'in apprendimento'}
    &middot; batteria: ${n.batteria_mv?(n.batteria_mv/1000).toFixed(2)+' V':'non misurata'}</p>
+  ${segnale(n)}
   <p class="muted">pacchetti ${n.pacchetti} &middot; persi ${n.persi} &middot; riavvii ${n.riavvii}
    &middot; seq ${n.seq} &middot; <code>${n.mac}</code></p>
   <button class="imp" data-imp="${esc(n.nome)}">Impostazioni</button>

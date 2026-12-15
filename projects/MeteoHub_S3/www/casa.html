@@ -355,6 +355,19 @@ function disegnaNodi(d){
       'si associa da solo entro due minuti.</div>';
     return;
   }
+  // Il segnale con cui l'HUB sente il nodo (hub v102: rssi_medio in
+  // /api/nodi). Quattro tacche come sui telefoni, e la parola: chi guarda
+  // vuole sapere se il nodo e' messo bene, i dBm sono il dettaglio.
+  function segnale(n){
+    const m=n.rssi_medio;
+    if(m==null) return '';
+    const liv=m>=-60?4:m>=-70?3:m>=-80?2:1, parola=['','debole','discreto','buono','ottimo'][liv];
+    let s='<svg width="18" height="14" viewBox="0 0 18 14" fill="currentColor" aria-hidden="true">';
+    for(let i=0;i<4;i++){const h=4+i*3;s+='<rect x="'+(i*5)+'" y="'+(14-h)+'" width="3" height="'+h+'"'+(i<liv?'':' opacity=".25"')+'/>';}
+    s+='</svg>';
+    return '<span class="dim" title="ultimo '+n.rssi+' dBm, '+durata(n.rssi_eta_s)+' fa" style="white-space:nowrap;display:inline-flex;gap:6px;align-items:center'+(liv===1?';color:#c0392b':'')+'">'+
+      s+'segnale '+parola+' <span class="num">('+m+' dBm)</span></span>';
+  }
   $('nodi').innerHTML=STATO.nodi.map((n,i)=>{
     // Tre stati e non due: verde risponde, rosso tace, grigio "non lo so
     // ancora" (dopo un riavvio dell'hub il nodo a batteria puo' metterci
@@ -383,7 +396,8 @@ function disegnaNodi(d){
             ? '<div class="trend">'+freccia(n.delta_3h)+'<span><b>'+esc(n.previsione)+'</b>'+
               (n.delta_3h!=null?' <span class="dim nw">('+(n.delta_3h>0?'+':'')+fmt(n.delta_3h)+' hPa in 3 h)</span>':'')+
               '</span></div>' : '')+
-          (n.batteria_livello!=null?'<div style="margin-top:8px">'+battIcona(n.batteria_livello,n.batteria_mv)+'</div>':'')
+          '<div style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">'+
+            (n.batteria_livello!=null?battIcona(n.batteria_livello,n.batteria_mv):'')+segnale(n)+'</div>'
         : '<div class="dim" style="margin-top:12px">Nessuna misura da quando l’hub si è acceso.</div>')+
       // Solo per i nodi che sanno ricevere una configurazione: l'hub lo sa
       // perche' ne hanno chiesta almeno una (n.config non e' null).
