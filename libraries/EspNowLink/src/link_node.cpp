@@ -28,7 +28,8 @@ static bool s_paired = false;
 static link_message_t s_last_data = {};
 static bool s_has_last = false;
 static uint32_t s_last_hello_ms = 0;
-static uint32_t s_seq = 0;
+static uint32_t s_seq = 0;         // solo i DATA: e' la numerazione che l'hub usa per contare i persi
+static uint32_t s_hello_seq = 0;   // gli HELLO, a parte (vedi Link_Node_Poll)
 
 // La risposta dell'hub a una CONFIG_REQ: la copia il task del driver WiFi, la
 // aspetta Link_Node_RequestConfig() sul loop(). Semaforo e non un bool, per
@@ -93,7 +94,13 @@ void Link_Node_Poll(void)
     hello.msg_type = LINK_MSG_HELLO;
     hello.node_type = g_link_self_type;
     strncpy(hello.name, g_link_self_name, LINK_NAME_LEN - 1);
-    hello.seq = s_seq++;
+    // Gli HELLO hanno un contatore LORO e non toccano s_seq (2026-12-16).
+    // Fino al nodo v33 consumavano il seq dei DATA: un nodo rimasto 26 minuti
+    // a cercare l'hub (un HELLO ogni 2 s) ricompariva con il seq avanti di
+    // ~800, e l'hub — che conta i buchi sul seq dei DATA — scriveva "794
+    // persi" (un nodo C3, 14/12) per pacchetti che non erano mai esistiti.
+    // L'hub il seq di un HELLO non lo legge.
+    hello.seq = s_hello_seq++;
     // L'esito si conta: fino al 2026-12 si buttava, e un nodo i cui HELLO non
     // partivano nemmeno era indistinguibile da uno che l'hub non sente. Un
     // broadcast non ha ACK, quindi "inviato" vuol dire solo "accettato dal

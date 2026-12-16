@@ -235,7 +235,11 @@
 //                   Provato: 1019,5 hPa contro 1019,6 del nodo accanto.
 //                   Sui moduli sani non cambia niente. bmp_t_guasta in
 //                   /api/stato.
-static const char FW_VERSION[] = "v33";
+//   v34 2026-12-16  EspNowLink: gli HELLO hanno un contatore loro e non
+//                   consumano piu' il seq dei DATA. Un nodo rimasto a cercare
+//                   l'hub ricompariva con centinaia di "persi" mai esistiti
+//                   (794 su un nodo il 14/12). Nient'altro cambia.
+static const char FW_VERSION[] = "v34";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo

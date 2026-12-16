@@ -466,7 +466,17 @@ static void aggiornaDaLibreria() {
     // arrivato nessun DATA: protocol_version a 0 non e' un messaggio
     // valido, e' proprio quel caso.
     if (dato.protocol_version == 0) continue;
-    if (r->hasData && dato.seq == r->seq) continue;   // niente di nuovo
+    // "Niente di nuovo" = stesso seq E stesso contenuto (2026-12-16, v103).
+    // Il solo seq non basta: un nodo che riparte da capo ricomincia da 0, e
+    // se l'ultimo DATA prima del riavvio aveva proprio quel numero il primo
+    // DATA dopo veniva buttato come doppione — e il riavvio non contato.
+    // Visto su un nodo C3 il 15/12: un campione perso e "riavvii 0". I
+    // doppioni veri (sendReliable che ritenta, Link_Node_ResendLast su un
+    // altro canale) sono lo STESSO messaggio, byte per byte; una misura nuova
+    // con tre float e la batteria identici al bit non succede in pratica.
+    if (r->hasData && dato.seq == r->seq &&
+        dato.battery_mv == r->batteria_mv &&
+        memcmp(dato.value, r->value, sizeof(r->value)) == 0) continue;
 
     if (r->hasData) {
       // millis() e' unsigned: la differenza resta corretta anche
@@ -525,7 +535,8 @@ static void aggiornaDaLibreria() {
           }
         }
       } else {
-        // seq tornato indietro: il nodo e' ripartito da zero. Con nodi a
+        // seq tornato indietro (o uguale con un contenuto diverso, vedi
+        // sopra): il nodo e' ripartito da zero. Con nodi a
         // batteria e' un'informazione che vale, perche' un nodo che si
         // riavvia spesso ha un problema di alimentazione, non di radio.
         r->riavvii++;

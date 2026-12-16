@@ -235,7 +235,11 @@
 //       ESP-NOW lo butta prima di onReceive(), quindi rssi_nodi.cpp ascolta la
 //       radio in modalita' promiscua (solo frame di gestione) e tiene quello
 //       dei MAC del registro: il percorso dei DATA non si tocca.
-static const char FW_VERSION[] = "v102";
+// v103 (2026-12-16) — un DATA con lo stesso seq dell'ultimo si scarta solo se
+//       e' anche lo stesso CONTENUTO (remote_nodes.cpp). Un nodo ripartito da
+//       capo che ricadeva sullo stesso numero perdeva il primo campione e il
+//       riavvio non si contava (visto il 15/12): ora conta come riavvio.
+static const char FW_VERSION[] = "v103";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

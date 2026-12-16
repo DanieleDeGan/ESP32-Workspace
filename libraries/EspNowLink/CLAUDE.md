@@ -178,6 +178,24 @@ mostra niente. Misurato il 2026-08-23: **19 risvegli, 19 invii confermati dal
 nodo, uno solo visto dall'hub**. Si è cercato il guasto nel timer, nella radio,
 nell'alimentazione e nell'USB; era una riga di deduplica.
 
+**Due difetti del `seq` corretti il 2026-12-16** (nodo `v34`, hub `v103`),
+nessuno dei due cambia il formato del messaggio:
+
+- **Gli HELLO consumavano il `seq` dei DATA.** Un nodo rimasto a cercare
+  l'hub (un HELLO ogni 2 s, e `Link_Node_Restart()` che il `seq` lo conserva
+  apposta) ricompariva avanti di centinaia: il 14/12 un nodo C3, 26 minuti
+  senza antenna, è tornato con **794 persi** mai esistiti. Ora gli HELLO
+  hanno un contatore loro (`s_hello_seq`); l'hub il `seq` di un HELLO non lo
+  legge, quindi un hub vecchio non se ne accorge.
+- **Un nodo ripartito da capo che ricadeva sullo stesso numero perdeva il
+  primo DATA**, e il riavvio non si contava: il filtro anti-doppioni
+  dell'hub guardava solo il `seq`. Visto su un nodo C3 il 15/12 (riavvio dopo
+  un solo DATA, `seq` 0 e poi di nuovo 0). Ora in `remote_nodes.cpp` un
+  doppione è **stesso `seq` e stesso contenuto** (batteria e i tre valori,
+  al bit): i doppioni veri — i ritentativi di `sendReliable()` e
+  `Link_Node_ResendLast()` — sono lo stesso messaggio, mentre stesso `seq` e
+  contenuto diverso conta come riavvio.
+
 **`Link_Node_ResumeWithHub(mac)`** serve allo stesso scenario: un nodo che si
 sveglia non sa più di essere associato e rifarebbe il pairing (un HELLO ogni
 2 s, più l'attesa che l'hub accodi il WELCOME dal suo `loop()`), che su un nodo
