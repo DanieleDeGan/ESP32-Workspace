@@ -239,7 +239,12 @@
 //       e' anche lo stesso CONTENUTO (remote_nodes.cpp). Un nodo ripartito da
 //       capo che ricadeva sullo stesso numero perdeva il primo campione e il
 //       riavvio non si contava (visto il 15/12): ora conta come riavvio.
-static const char FW_VERSION[] = "v103";
+// v104 (2026-12-20) — il diario dice perche' un nodo e' ripartito
+//       (`riavvio_nodo`, voce 49): il nodo v35 porta nella richiesta di
+//       configurazione motivo e numero dell'ultimo avvio vero, e
+//       /api/nodi/config li mostra. E il reason 209 delle cadute WiFi ha un
+//       nome (SA_QUERY_TIMEOUT), che il core non conosce.
+static const char FW_VERSION[] = "v104";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW

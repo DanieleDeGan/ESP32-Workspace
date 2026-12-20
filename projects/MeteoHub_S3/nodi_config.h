@@ -45,6 +45,11 @@ struct NodoCfg {
   uint8_t  variante;         // 1 = XIAO C3, 2 = DOIT (aggiorna.h), 0 = non detto
   uint8_t  aggEsito;         // AggEsito del nodo (MeteoNode_C3/aggiorna_nodo.h)
   uint8_t  aggScartata;      // versione che sul nodo e' tornata indietro
+  // L'ultimo avvio vero del nodo (v104, voce 49; nodo v35). RAM: dopo un
+  // riavvio dell'hub il primo numero visto si impara senza riga nel diario.
+  bool     saRiavvio;
+  uint32_t bootN;            // 0 = non ancora detto
+  uint8_t  bootMotivo;       // esp_reset_reason_t del nodo
 };
 
 // Dopo remote_begin(): rilegge la NVS e rimette le risposte pronte.

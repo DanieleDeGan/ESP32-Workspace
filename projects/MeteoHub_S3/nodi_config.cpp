@@ -8,6 +8,7 @@
 #include "pages.h"          // le pagine DETTAGLIO portano il nome del nodo
 #include "aggiorna.h"       // aggiorna_nodo_pronto(): cosa c'e' da offrire ai nodi (v100)
 #include <WiFi.h>           // l'IP dell'hub, da mettere nella risposta
+#include <esp_system.h>     // esp_reset_reason_t: il motivo di riavvio dei nodi (v104)
 #include <Preferences.h>
 
 static const char*    NS    = "nodicfg";
@@ -200,6 +201,24 @@ static void preparaRisposta(const Voce* v) {
 }
 
 // Gli esiti di MeteoNode_C3/aggiorna_nodo.h, stessi numeri.
+// esp_reset_reason_t del NODO, con gli stessi nomi di app_reset_reason() di
+// MeteoNode_C3: l'enum e' dell'IDF e uguale su C3 e S3.
+static const char* motivoAvvioTesto(uint8_t m) {
+  switch (m) {
+    case ESP_RST_POWERON:   return "POWERON";
+    case ESP_RST_EXT:       return "EXT";
+    case ESP_RST_SW:        return "SW";
+    case ESP_RST_PANIC:     return "PANIC";
+    case ESP_RST_INT_WDT:   return "WDT_INT";
+    case ESP_RST_TASK_WDT:  return "WDT_TASK";
+    case ESP_RST_WDT:       return "WDT";
+    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT";
+    case ESP_RST_SDIO:      return "SDIO";
+    default:                return "UNKNOWN";
+  }
+}
+
 static const char* aggEsitoTesto(uint8_t e) {
   static const char* const T[] = { "mai provato", "aggiornato e confermato", "hub non raggiungibile o file mancanti",
     "firma del manifest NON valida", "nessuna versione piu' nuova", "download interrotto",
@@ -317,6 +336,26 @@ void nodicfg_on_req(const uint8_t mac[6], const link_message_t& req) {
       chiesto[idx] = 1;
       aggiorna_chiedi_controllo();
     }
+  }
+
+  // v104 (voce 49): motivo e numero dell'ultimo avvio vero del nodo. Un
+  // numero diverso da quello gia' visto = il nodo e' ripartito, e il diario
+  // dice perche'. Il primo numero dopo un riavvio dell'hub si impara e basta:
+  // non si sa se e' nuovo. Prima il motivo si leggeva solo sulla pagina del
+  // nodo, che un nodo a batteria apre per 5 minuti dopo il riavvio.
+  c.saRiavvio = (req.battery_mv & LINK_CFG_SA_RIAVVIO) != 0;
+  if (c.saRiavvio) {
+    uint32_t n;
+    memcpy(&n, &req.name[9], 4);
+    const uint8_t motivo = (uint8_t)req.name[8];
+    if (n && c.bootN && n != c.bootN) {
+      char nome[24], d[96];
+      nomeDiMac(mac, nome, sizeof(nome));
+      snprintf(d, sizeof(d), "%s: %s (avvio n. %lu)", nome, motivoAvvioTesto(motivo),
+               (unsigned long)n);
+      app_evento("riavvio_nodo", d);
+    }
+    if (n) { c.bootN = n; c.bootMotivo = motivo; }
   }
 
   // Dissociazione confermata: il nodo ha la revisione che la chiedeva e sta
@@ -580,6 +619,11 @@ static void jsonConfig(const RemoteNode& n, const NodoCfg* c) {
       j += ",\"agg_scartata\":" + String(c->aggScartata);
     }
     j += ",\"aggiorna\":"; j += (c->azioni & LINK_CFG_AZ_AGGIORNATI) ? "true" : "false";
+    // L'ultimo avvio vero del nodo (v104): perche' e' ripartito l'ultima volta.
+    if (c->saRiavvio && c->bootN) {
+      j += ",\"avvio_n\":" + String(c->bootN);
+      j += ",\"avvio_motivo\":\""; j += motivoAvvioTesto(c->bootMotivo); j += "\"";
+    }
     { Voce* vv = trova(n.mac, false); const char* no = aggiornaPuo(vv);
       j += ",\"aggiorna_no\":"; if (no) { j += "\""; j += no; j += "\""; } else j += "null"; }
     // Le credenziali del WiFi (v96): allineate se l'impronta del nodo e'

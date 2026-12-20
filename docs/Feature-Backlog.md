@@ -51,6 +51,24 @@ sono classificate "costo medio" e non "alto".
 
 ## Da fare
 
+### 49. Il nodo a batteria si riavvia e non dice perché (2026-12-20) — SCRITTA (hub `v104`, nodo `v35`), compila, non ancora caricata
+**Il fatto**: NodoOscar2 il 20/12 è ripartito alle 10:45:55, 31 s dopo un
+DATA regolare (`seq` 944 → 0), con la cella a 4084 mV prima e dopo e nessuno
+che l'abbia toccato. L'hub se n'è accorto solo come `riavvii` +1; il motivo
+(`POWERON`? `BROWNOUT`? `PANIC`?) il nodo lo sapeva, ma lo tiene in RAM e lo
+mostra solo sulla sua pagina, cioè nei 5 minuti di veglia dopo il riavvio: a
+cercarlo dopo, è perso — e farlo ripartire per guardare lo sovrascrive.
+**Cosa**: il nodo mette nella CONFIG_REQ, che parte a ogni risveglio (il HELLO
+no: un nodo che conosce l'hub riprende senza), il motivo dell'**ultimo avvio
+vero** e il suo numero (`boot_n`, già in NVS), tenuti in RTC perché
+attraversino il sonno. Stanno in `name[8..12]`, liberi, dietro un bit di
+capacità nuovo (`LINK_CFG_SA_RIAVVIO`): un nodo vecchio non lo accende e
+l'hub non legge il campo. L'hub, quando il numero cambia, scrive
+`riavvio_nodo,<nome>: <MOTIVO> (avvio n. N)` nel diario e lo mostra in
+`/api/nodi/config`. Il primo numero visto dopo un riavvio dell'hub si impara
+senza riga: non si sa se è nuovo.
+**Costo**: basso; nodo e hub insieme, la libreria cambia solo nel contratto.
+
 ### 46. Il secondo impianto, da regalare: il piano (2026-12-12)
 **Cosa**: una copia della stazione per una casa lontana — hub **senza
 pannello** (solo web UI) e nodi XIAO C3 — che si deve poter seguire e

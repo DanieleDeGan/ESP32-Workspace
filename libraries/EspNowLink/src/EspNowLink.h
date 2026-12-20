@@ -405,7 +405,13 @@ int Link_Node_RequestConfig(link_message_t *req, link_message_t *reply_out,
                                             l'hub non ne chiede di piu' lunghi */
 #define LINK_CFG_SA_AGGIORNARSI 0x0020u  /* capacita' (richiesta): sa aggiornarsi dall'hub
                                             (voce 48, 2026-12-13) */
-#define LINK_CFG_AZ_AGGIORNATI 0x0800u   /* azione: scarica il firmware dall'hub in WiFi.
+#define LINK_CFG_SA_RIAVVIO    0x0040u   /* stato (richiesta): in name[8] c'e' il motivo
+                                            dell'ultimo avvio VERO del nodo
+                                            (esp_reset_reason_t, mai DEEPSLEEP) e in
+                                            name[9..12] il suo numero (uint32 LE). Un
+                                            numero che cambia = il nodo e' ripartito
+                                            (voce 49, 2026-12-20) */
+#define LINK_CFG_AZ_AGGIORNATI 0x0800u  /* azione: scarica il firmware dall'hub in WiFi.
                                             In name: [0..3] IPv4 dell'hub, [4..5] numero
                                             della versione (uint16 LE). Mai insieme a
                                             LINK_CFG_NOME, che usa lo stesso campo */

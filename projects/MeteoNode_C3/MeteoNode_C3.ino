@@ -239,7 +239,10 @@
 //                   consumano piu' il seq dei DATA. Un nodo rimasto a cercare
 //                   l'hub ricompariva con centinaia di "persi" mai esistiti
 //                   (794 su un nodo il 14/12). Nient'altro cambia.
-static const char FW_VERSION[] = "v34";
+//   v35 2026-12-20  la richiesta di configurazione porta motivo e numero
+//                   dell'ultimo avvio vero (LINK_CFG_SA_RIAVVIO, voce 49):
+//                   l'hub scrive nel diario perche' il nodo e' ripartito.
+static const char FW_VERSION[] = "v35";
 
 // ---------------------------------------------------------------------
 //  Nome del nodo
@@ -414,6 +417,15 @@ static uint32_t s_lastReadMs  = 0;
 // cose dicono invece che un riavvio c'e' stato, e perche'.
 static esp_reset_reason_t s_resetReason = ESP_RST_UNKNOWN;
 static uint32_t           s_bootCount   = 0;
+// Motivo e numero dell'ultimo avvio VERO (v35, voce 49). In RTC perche'
+// devono attraversare il sonno: a un risveglio s_resetReason dice DEEPSLEEP
+// e s_bootCount resta 0 (la NVS non si rilegge apposta). Viaggiano nella
+// CONFIG_REQ, e l'hub scrive una riga nel diario quando il numero cambia:
+// prima il motivo di un riavvio del nodo a batteria si vedeva solo nei 5
+// minuti di veglia che lo seguono, e il 20/12 NodoOscar2 e' ripartito senza
+// che nessuno potesse piu' sapere perche'.
+RTC_DATA_ATTR static uint8_t  s_rtcBootMotivo = 0;
+RTC_DATA_ATTR static uint32_t s_rtcBootN      = 0;
 
 // ---------------------------------------------------------------------------
 // Deep sleep: lo stato che deve attraversare il sonno
@@ -1308,6 +1320,13 @@ static void configStato(link_message_t& stato) {
   stato.name[6] = (char)aggn_esito();
   stato.name[7] = (char)aggn_scartata();
   stato.battery_mv |= LINK_CFG_SA_AGGIORNARSI;
+  // v35: motivo e numero dell'ultimo avvio vero (contratto in EspNowLink.h).
+  // 0 = NVS non leggibile a quell'avvio: allora non si dice niente.
+  if (s_rtcBootN) {
+    stato.name[8] = (char)s_rtcBootMotivo;
+    memcpy(&stato.name[9], &s_rtcBootN, 4);   // little endian, come il resto
+    stato.battery_mv |= LINK_CFG_SA_RIAVVIO;
+  }
 }
 
 // Credenziali arrivate dall'hub insieme alla risposta (v27): il tag GCM e'
@@ -1575,6 +1594,8 @@ static void bootDiagBegin() {
     p.putULong("boot_n", s_bootCount);
     p.end();
   }
+  s_rtcBootMotivo = (uint8_t)s_resetReason;
+  s_rtcBootN      = s_bootCount;
 }
 
 // La causa in chiaro. Le tre che contano davvero qui: SW e' ESP.restart(),

@@ -288,6 +288,9 @@ bool net_caduta_pop(NetCaduta* out) {
 }
 
 const char* net_motivo_nome(uint8_t reason) {
+  // 209 lo manda il modem quando la sua scansione dei canali fallisce (vedi
+  // il diario dal 17/11): il core 3.3.10 non lo conosce e da' "".
+  if (reason == 209) return "SA_QUERY_TIMEOUT";
   return WiFi.disconnectReasonName((wifi_err_reason_t)reason);
 }
 
