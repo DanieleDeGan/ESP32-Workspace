@@ -51,7 +51,7 @@ sono classificate "costo medio" e non "alto".
 
 ## Da fare
 
-### 50. La portata del segnale di ogni nodo, come la batteria (2026-12-22) — SCRITTA (hub `v105`), compila, non ancora caricata
+### 50. La portata del segnale di ogni nodo, come la batteria (2026-12-22) — FATTA (hub `v105`, in servizio dal 22/12 10:29)
 **Il fatto**: dalla `v102` l'hub misura con che forza sente ogni nodo, ma ne
 tiene solo l'ultimo valore e una media, in RAM: dopo un riavvio si riparte da
 zero e non si può dire com'era ieri. Serve a scegliere dove mettere i nodi
