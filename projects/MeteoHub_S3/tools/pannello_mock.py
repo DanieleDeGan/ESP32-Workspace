@@ -822,7 +822,11 @@ def drawAllarme(t, testo):
     t.setTextColor(NERO)
 
 
-def _numeri(t, n, yBase, yIcona, yGrado):
+def _numeri(t, n, yBase, yIcona, yGrado, yGoccia):
+    # yGoccia e' a parte (2026-12-22): nel comodo la goccia sta 3 px sotto il
+    # termometro, nel compatto 1. Fino a qui era sempre yIcona + 3, e con
+    # quattro nodi (blocco compatto, dal 15/12) --valida dava ~300 pixel
+    # diversi sotto ogni goccia: le validazioni di prima erano tutte a due nodi.
     if n["t"] is not None:
         iw, ih, ib = icona("IC_TERMOMETRO")
         t.drawBitmap(10, yIcona, ib, iw, ih)
@@ -838,7 +842,7 @@ def _numeri(t, n, yBase, yIcona, yGrado):
         t.print("C")
     if n["rh"] is not None:
         iw, ih, ib = icona("IC_GOCCIA")
-        t.drawBitmap(150, yIcona + 3, ib, iw, ih)
+        t.drawBitmap(150, yGoccia, ib, iw, ih)
         t.setFont("FreeSansBold12pt7b")
         t.setCursor(176, yBase)
         t.print(fmtNum(n["rh"], 0) + "%")
@@ -864,7 +868,7 @@ def blocco_comodo(t, n, y, h):
         t.setCursor(14, y + 44)
         t.print("in attesa del primo dato")
         return
-    _numeri(t, n, y + 50, y + 27, y + 33)
+    _numeri(t, n, y + 50, y + 27, y + 33, y + 30)
     drawDeltaTemp(t, n["d"], y + 72, 300)
     _barometro(t, n, y + 72)
     drawGrafico24h(t, n, 48, y + 82, 388, y + h - 22, y + h - 6)
@@ -877,7 +881,7 @@ def blocco_compatto(t, n, y, h):
         t.setCursor(14, y + 40)
         t.print("in attesa del primo dato")
         return
-    _numeri(t, n, y + 46, y + 25, y + 29)
+    _numeri(t, n, y + 46, y + 25, y + 29, y + 26)
     drawDeltaTemp(t, n["d"], y + h - 6, 300)
     _barometro(t, n, y + h - 6)
 
@@ -1301,10 +1305,13 @@ def valida(host):
 # differenze sono spiegate PER INTERO e lo si dice con nomi e numeri. Se non
 # torna a zero, resta un difetto e il conto non e' stato nascosto.
 def _limite(v):
-    """La resa di `v` cambia se il valore vero stava un millesimo piu' su?"""
+    """La resa di `v` cambia se il valore vero stava un millesimo piu' su o
+    piu' giu'? Entrambe le direzioni (2026-12-22): il JSON arrotonda a due
+    decimali, quindi un "1.35" puo' venire da 1,3497 -- che la scheda scrive
+    1,3 -- e fino a qui si provava solo il caso di sopra."""
     if v is None:
         return False
-    return ("%.1f" % _f32(v)) != ("%.1f" % _f32(v + 0.001))
+    return len({"%.1f" % _f32(v + d) for d in (-0.001, 0.0, 0.001)}) > 1
 
 
 def _spiega_limite(vero, nodi, rendi, diversi):
@@ -1313,25 +1320,28 @@ def _spiega_limite(vero, nodi, rendi, diversi):
     import copy
     import itertools
     sospetti = [(i, k) for i, nd in enumerate(nodi)
-                for k in ("t", "rh", "p") if _limite(nd.get(k))]
+                # Anche il delta a 3 ore (2026-12-22): sul pannello ha un decimale
+                # come la pressione, e il 22/12 un 1,35 e' uscito 1,3 sul vetro.
+                for k in ("t", "rh", "p", "dp3h") if _limite(nd.get(k))]
     if not sospetti:
         print("Nessun valore e' al limite fra due decimi: le differenze non si")
         print("spiegano con l'arrotondamento, e vanno guardate.")
         return diversi
 
     for quanti in range(1, len(sospetti) + 1):
-        for combo in itertools.combinations(sospetti, quanti):
+        for combo, segni in ((c, s) for c in itertools.combinations(sospetti, quanti)
+                             for s in itertools.product((-0.001, 0.001), repeat=quanti)):
             prova = copy.deepcopy(nodi)
-            for i, k in combo:
-                prova[i][k] += 0.001
+            for (i, k), d in zip(combo, segni):
+                prova[i][k] += d
             if _confronta(vero, rendi(prova), zitto=True) == 0:
                 print("pixel diversi: %d, e sono SPIEGATI PER INTERO da un valore"
                       % diversi)
                 print("a meta' strada fra due decimi, che il JSON a due decimali")
                 print("non sa restituire:")
-                for i, k in combo:
-                    print("  %s  %s = %s  -> la scheda ha scritto il decimo di sopra"
-                          % (nodi[i]["nome"], k, nodi[i][k]))
+                for (i, k), d in zip(combo, segni):
+                    print("  %s  %s = %s  -> la scheda ha scritto il decimo di %s"
+                          % (nodi[i]["nome"], k, nodi[i][k], "sopra" if d > 0 else "sotto"))
                 print("Il disegno coincide: rilanciare fra qualche minuto, con")
                 print("altri valori, per vedere lo zero.")
                 return 0

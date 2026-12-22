@@ -51,7 +51,7 @@ sono classificate "costo medio" e non "alto".
 
 ## Da fare
 
-### 51. Il segnale sul pannello, in barrette (2026-12-22) — SCRITTA (hub `v106`), compila, non ancora caricata
+### 51. Il segnale sul pannello, in barrette (2026-12-22) — FATTA (hub `v106`, in servizio dal 22/12 11:31, validata col mock)
 **Cosa**: quattro barrette nella testata di ogni nodo, **sempre** (scelto
 dall'utente, contro la proposta di mostrarle solo col segnale debole), a
 sinistra della batteria e nello stesso punto anche sul nodo a muro, cosi' i
