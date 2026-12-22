@@ -4,7 +4,7 @@
 //  GENERATO DA www/gen_page.py - NON MODIFICARE A MANO.
 //  La sorgente e' www/batteria.html: si modifica quella e si
 //  rilancia  python www/gen_page.py batteria  prima di ricompilare.
-//  (46158 byte di pagina, serviti su /batteria)
+//  (46188 byte di pagina, serviti su /batteria)
 // ============================================================
 
 static const char BATTERIA_PAGE[] PROGMEM = R"BATTERIAPAGE(
@@ -171,7 +171,7 @@ partitore &egrave; stato cablato, e prima non c&rsquo;&egrave; nessuna misura da
 
 <nav>
  <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a>
- <a href="/batteria">Batteria</a>
+ <a href="/batteria">Batteria</a><a href="/segnale">Segnale</a>
  <a href="/immagini">Immagini</a><a href="/api">API</a><a href="/pagine">Pagine</a>
  <a href="/update">Aggiornamento</a>
 </nav>

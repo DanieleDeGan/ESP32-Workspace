@@ -51,7 +51,24 @@ sono classificate "costo medio" e non "alto".
 
 ## Da fare
 
-### 49. Il nodo a batteria si riavvia e non dice perché (2026-12-20) — SCRITTA (hub `v104`, nodo `v35`), compila, non ancora caricata
+### 50. La portata del segnale di ogni nodo, come la batteria (2026-12-22) — SCRITTA (hub `v105`), compila, non ancora caricata
+**Il fatto**: dalla `v102` l'hub misura con che forza sente ogni nodo, ma ne
+tiene solo l'ultimo valore e una media, in RAM: dopo un riavvio si riparte da
+zero e non si può dire com'era ieri. Serve a scegliere dove mettere i nodi
+(l'impianto per il padre, voce 46): un posto buono solo a certe ore non si
+vede da un numero istantaneo.
+**Cosa** (hub `v105`): una colonna `rssi_dbm` in fondo al CSV di ogni nodo, il
+segnale del pacchetto appena ricevuto (vuota se la radio non l'ha sentito nei
+10 s prima); `/api/nodi/serie?v=4` la decima come le altre; una pagina
+`/segnale` sul modello di `/batteria`, per **tutti** i nodi: segnale adesso e
+giudizio (le soglie di `/nodi`), curva con la fascia min–max, giorno per
+giorno, e il **margine** del momento peggiore sopra −90 dBm, dove i pacchetti
+cominciano a perdersi (NodoOscar senza antenna, sentito a −97, ne ha persi
+11 il 14/12), accanto ai pacchetti persi.
+**Limite**: l'hub misura come sente lui il nodo, non come il nodo sente
+l'hub. **Costo**: medio.
+
+### 49. Il nodo a batteria si riavvia e non dice perché (2026-12-20) — FATTA (hub `v104`, nodo `v35`, in servizio dal 21/12)
 **Il fatto**: NodoOscar2 il 20/12 è ripartito alle 10:45:55, 31 s dopo un
 DATA regolare (`seq` 944 → 0), con la cella a 4084 mV prima e dopo e nessuno
 che l'abbia toccato. L'hub se n'è accorto solo come `riavvii` +1; il motivo

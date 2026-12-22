@@ -68,7 +68,7 @@ static const char UPDATE_PAGE[] PROGMEM = R"HTML(
   </select></label>
  <button id="bc" type="button" style="margin-top:.8rem;background:#333">Controlla adesso</button>
  <button id="bi" type="button" style="margin-top:.5rem" disabled>Installa adesso</button>
- <p class="muted"><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
+ <p class="muted"><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/segnale">segnale</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
 <script>
 const f=document.getElementById('f'),b=document.getElementById('b'),p=document.getElementById('p'),s=document.getElementById('s');
 f.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(f),x=new XMLHttpRequest();
@@ -556,7 +556,7 @@ static const char WIFI_PAGE[] PROGMEM = R"HTML(
 torna da solo a quella di prima: un errore di battitura non lo chiude fuori.
 Se il telefono era collegato alla rete dell&rsquo;hub e si scollega,
 di solito vuol dire che ha funzionato.</p>
-<p class="muted"><a href="/">casa</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
+<p class="muted"><a href="/">casa</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/segnale">segnale</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
 <script>
 const E=x=>document.getElementById(x);
 const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

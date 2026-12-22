@@ -33,6 +33,7 @@ PAGINE = {
     'dither':   ('DITHER_PAGE',   '/immagini'),
     'analisi':  ('ANALISI_PAGE',  '/analisi'),
     'batteria': ('BATTERIA_PAGE', '/batteria'),
+    'segnale':  ('SEGNALE_PAGE',  '/segnale'),
 }
 
 

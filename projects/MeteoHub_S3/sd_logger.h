@@ -126,9 +126,11 @@ bool sd_node_dir_name(const char* nodeName, char* out, size_t outCap);
 // Accoda una riga al CSV giornaliero del nodo (crea cartelle e intestazione
 // al bisogno). `value` sono i tre float del protocollo, NAN dove manca.
 // false = SD non montata, nome inutilizzabile o scrittura fallita.
+// `rssiDbm` (v105, voce 50) e' il segnale con cui l'hub ha sentito QUESTO
+// pacchetto; 0 = non misurato, e la colonna resta vuota.
 bool sd_log_remote(const char* nodeName, const char* mac, time_t ts,
                    const char* timeSource, uint32_t seq,
-                   const float value[3], uint16_t batteryMv);
+                   const float value[3], uint16_t batteryMv, int8_t rssiDbm);
 
 // Sposta lo storico di un nodo rinominato: /nodi/<da> -> /nodi/<a> (Fase 7
 // passo 5, v99). Se <a> non esiste e' un rename della cartella, istantaneo.
@@ -167,8 +169,10 @@ File sd_open_remote_day(const char* nodeName, const char* isoDate);
 // misurata" -- un nodo alimentato dalla rete, o uno a batteria prima che il
 // partitore fosse cablato. Non e' uno zero volt, e chi aggrega deve saltarla:
 // una cella a 0,00 V e' una lettura impossibile che pero' fa media.
+// `rssi` (v105) e' 0 quando la colonna manca o e' vuota: le righe scritte
+// prima della v105 non ce l'hanno, e un segnale di 0 dBm non esiste.
 typedef void (*sd_remote_row_cb_t)(time_t ts, uint32_t seq, const float v[3],
-                                   uint16_t battMv, void* arg);
+                                   uint16_t battMv, int8_t rssi, void* arg);
 int sd_read_remote_day(const char* nodeName, const char* isoDate,
                        sd_remote_row_cb_t cb, void* arg, size_t codaMaxBytes);
 

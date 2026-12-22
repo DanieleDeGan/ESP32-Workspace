@@ -244,7 +244,9 @@
 //       configurazione motivo e numero dell'ultimo avvio vero, e
 //       /api/nodi/config li mostra. E il reason 209 delle cadute WiFi ha un
 //       nome (SA_QUERY_TIMEOUT), che il core non conosce.
-static const char FW_VERSION[] = "v104";
+// v105 (2026-12-22) — la portata del segnale di ogni nodo (voce 50): colonna
+//       rssi_dbm nel CSV dei nodi, /api/nodi/serie?v=4, pagina /segnale.
+static const char FW_VERSION[] = "v105";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -2140,9 +2142,9 @@ static bool s_seedFatto = false;
 struct SeedCtx { const RemoteNode* n; time_t minTs; int* righe; };
 
 static void seedRiga(time_t ts, uint32_t seq, const float v[3],
-                     uint16_t battMv, void* arg)
+                     uint16_t battMv, int8_t rssi, void* arg)
 {
-  (void)seq; (void)battMv;      // il seeding ricostruisce solo T e pressione
+  (void)seq; (void)battMv; (void)rssi;      // il seeding ricostruisce solo T e pressione
   SeedCtx* c = (SeedCtx*)arg;
   if (ts < c->minTs) return;
 
@@ -2423,8 +2425,9 @@ static char     s_riepGiornoUlt[11] = "";   // per accorgersi del cambio giorno
 // finestra recente, si chiude una giornata, e una coda troncata darebbe un
 // minimo calcolato su mezzo pomeriggio senza dirlo.
 static void riepRiga(time_t ts, uint32_t seq, const float v[3],
-                     uint16_t battMv, void* arg)
+                     uint16_t battMv, int8_t rssi, void* arg)
 {
+  (void)rssi;   // il riepilogo del segnale lo fa /segnale dalla serie (v105)
   daily_add(*(daily_t*)arg, ts, seq, v[0], v[1], v[2], battMv);
 }
 
@@ -3100,8 +3103,14 @@ static void onDatoNodo(const RemoteNode* n)
   snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
            n->mac[0], n->mac[1], n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
 
+  // Il segnale di QUESTO pacchetto (v105, voce 50): l'ultimo frame che la
+  // radio ha sentito da quel MAC, se e' di pochi secondi fa. Piu' vecchio
+  // sarebbe il segnale di un altro momento: meglio il campo vuoto.
+  int8_t rssiUlt = 0, rssiMed = 0; uint32_t rssiEta = 0, rssiCnt = 0;
+  if (!rssi_get(n->mac, &rssiUlt, &rssiMed, &rssiEta, &rssiCnt) || rssiEta > 10) rssiUlt = 0;
+
   if (sd_log_remote(n->nome, mac, n->ultimoTs, rtctime_source(),
-                    n->seq, n->value, n->batteria_mv))
+                    n->seq, n->value, n->batteria_mv, rssiUlt))
   {
     s_righeScritte++;
     // Tornata a scrivere: si riarma la segnalazione, cosi' il prossimo guasto

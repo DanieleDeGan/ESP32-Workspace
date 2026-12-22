@@ -376,7 +376,10 @@ bool sd_delete_dashboard() {
 // ---------------------------------------------------------------------
 //  Log dei nodi remoti (vedi la nota in sd_logger.h)
 // ---------------------------------------------------------------------
-#define NODI_HEADER "ts_iso,ts_unix,fonte_ora,mac,seq,temp_c,hum_pct,press_hpa,batt_mv"
+// rssi_dbm in FONDO (v105): chi legge per nome di colonna non se ne accorge, e
+// il parser qui sotto la prende solo se c'e'. Il file del giorno
+// dell'aggiornamento resta con l'intestazione vecchia e righe piu' lunghe.
+#define NODI_HEADER "ts_iso,ts_unix,fonte_ora,mac,seq,temp_c,hum_pct,press_hpa,batt_mv,rssi_dbm"
 
 bool sd_node_dir_name(const char* nodeName, char* out, size_t outCap) {
   if (nodeName == nullptr || out == nullptr || outCap < 2) return false;
@@ -406,7 +409,7 @@ static void appendCsvFloat(File& f, float v, int decimali) {
 
 bool sd_log_remote(const char* nodeName, const char* mac, time_t ts,
                    const char* timeSource, uint32_t seq,
-                   const float value[3], uint16_t batteryMv) {
+                   const float value[3], uint16_t batteryMv, int8_t rssiDbm) {
   if (!s_mounted || value == nullptr) return false;
 
   char dir[20];
@@ -438,6 +441,8 @@ bool sd_log_remote(const char* nodeName, const char* mac, time_t ts,
   appendCsvFloat(f, value[1], 2); f.print(',');
   appendCsvFloat(f, value[2], 2); f.print(',');
   if (batteryMv) f.print(batteryMv);   // 0 = non misurata: campo vuoto
+  f.print(',');
+  if (rssiDbm) f.print((int)rssiDbm);  // 0 = non misurato: campo vuoto
   const size_t chiusa = f.println();
   f.close();
 
@@ -672,10 +677,11 @@ int sd_read_remote_day(const char* nodeName, const char* isoDate,
     r = 0;
 
     // Colonne: ts_iso,ts_unix,fonte_ora,mac,seq,temp_c,hum_pct,press_hpa,batt_mv
-    char* campo[9];
+    // e da v105 rssi_dbm, che nelle righe piu' vecchie non c'e'.
+    char* campo[10];
     int nc = 0;
     campo[nc++] = riga;
-    for (char* q = riga; *q && nc < 9; q++) {
+    for (char* q = riga; *q && nc < 10; q++) {
       if (*q == ',') { *q = '\0'; campo[nc++] = q + 1; }
     }
     if (nc < 8) continue;
@@ -694,7 +700,9 @@ int sd_read_remote_day(const char* nodeName, const char* isoDate,
     // alla v62 nessuno la leggeva: il parser la separava e la buttava.
     const uint16_t batt = (nc > 8 && campo[8][0])
                             ? (uint16_t)strtoul(campo[8], nullptr, 10) : 0;
-    cb(ts, (uint32_t)strtoul(campo[4], nullptr, 10), v, batt, arg);
+    long rs = (nc > 9 && campo[9][0]) ? strtol(campo[9], nullptr, 10) : 0;
+    if (rs < -127 || rs > 0) rs = 0;   // fuori scala = non misurato
+    cb(ts, (uint32_t)strtoul(campo[4], nullptr, 10), v, batt, (int8_t)rs, arg);
     righe++;
   }
   f.close();

@@ -31,6 +31,7 @@
 #include "dither_page.h"
 #include "analisi_page.h"   // GENERATO da www/gen_page.py, servito su /analisi
 #include "batteria_page.h"  // GENERATO da www/gen_page.py, servito su /batteria
+#include "segnale_page.h"   // GENERATO da www/gen_page.py, servito su /segnale (v105)
 #include "variante.h"       // HUB_SENZA_PANNELLO: quali rotte esistono
 
 #include <WiFi.h>
@@ -674,6 +675,7 @@ static void handleApiNodiRiepilogoRicalcola() {
 
 static void handleAnalisi() { servePagina("analisi", ANALISI_PAGE); }
 static void handleBatteria() { servePagina("batteria", BATTERIA_PAGE); }
+static void handleSegnale()  { servePagina("segnale", SEGNALE_PAGE); }
 
 // ---------------------------------------------------------------------
 //  Serie concatenata su piu' giorni, DECIMATA A BORDO
@@ -709,11 +711,11 @@ struct SerieCtx {
   time_t   t0;
   uint32_t passo;       // secondi per cesto
   uint32_t righe;
-  int      quale;       // 0=temp 1=umidita 2=pressione 3=batteria (mV)
+  int      quale;       // 0=temp 1=umidita 2=pressione 3=batteria (mV) 4=segnale (dBm)
 };
 
 static void serieRiga(time_t ts, uint32_t seq, const float v[3],
-                      uint16_t battMv, void* arg)
+                      uint16_t battMv, int8_t rssi, void* arg)
 {
   (void)seq;
   SerieCtx* x = (SerieCtx*)arg;
@@ -723,9 +725,12 @@ static void serieRiga(time_t ts, uint32_t seq, const float v[3],
   // oppure "questo campione e' anteriore al partitore" -- il CSV del nodo a
   // batteria ha la colonna vuota fino al 2026-09-09. In entrambi i casi
   // dev'essere un buco nel grafico, mai zero volt.
-  const float val = (x->quale == 3)
-                    ? (battMv ? (float)battMv : NAN)
-                    : v[x->quale];
+  // Il segnale (quale == 4, v105) segue la stessa regola: 0 = non misurato,
+  // cioe' le righe di prima della v105 e i pacchetti che la radio non ha
+  // sentito in tempo.
+  const float val = (x->quale == 3) ? (battMv ? (float)battMv : NAN)
+                  : (x->quale == 4) ? (rssi ? (float)rssi : NAN)
+                  : v[x->quale];
   if (!isfinite(val)) return;                 // un buco resta un buco
   if (ts < x->t0) return;
   const uint32_t i = (uint32_t)(ts - x->t0) / x->passo;
@@ -789,7 +794,8 @@ static void handleApiNodiSerie() {
   // piu' -- la cella si guarda su SETTIMANE, e settimane di campioni ogni
   // 300 s sono centinaia di kB da far uscire da un server sincrono.
   int quale = srv.hasArg("v") ? srv.arg("v").toInt() : 0;
-  if (quale < 0 || quale > 3) quale = 0;
+  // v=4 e' il SEGNALE (dBm), da v105: la colonna rssi_dbm, per /segnale.
+  if (quale < 0 || quale > 4) quale = 0;
 
   // Quanti giorni, con il tetto. Il tetto non e' prudenza generica: ogni
   // giorno e' una lettura di CSV dentro un handler HTTP, e il loop() sta
@@ -1251,7 +1257,7 @@ static const char HUB_PAGE[] PROGMEM = R"HTML(
  stanno molto piu' vicini di cosi'.</p>
 </div>
 <div id="lista"></div>
-<p class="muted"><a href="/">home</a> &mdash; <a href="/nodi">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
+<p class="muted"><a href="/">home</a> &mdash; <a href="/nodi">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/segnale">segnale</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
 <p class="muted">I registri dei nodi stanno su microSD, un file per giorno per nodo.</p>
 <script>
 const E=document.getElementById.bind(document);
@@ -2283,7 +2289,7 @@ static const char PANNELLO_PAGE[] PROGMEM = R"HTML(
 </div>
 
 <nav>
- <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a>
+ <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a><a href="/segnale">Segnale</a>
  <a href="/immagini">Componi immagine</a><a href="/pagine">Pagine</a>
  <a href="/api">API</a><a href="/update">Aggiorna firmware</a>
 </nav>
@@ -3054,7 +3060,7 @@ static const char DASH_UPLOAD_PAGE[] PROGMEM = R"HTML(
  <progress id="p" value="0" max="100" hidden></progress></form>
  <p class="muted" id="s"></p>
  <button id="br" class="dan">Ripristina dashboard di default</button>
- <p class="muted"><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
+ <p class="muted"><a href="/">nodi</a> &mdash; <a href="/pannello">pannello e messaggi</a> &mdash; <a href="/analisi">analisi</a> &mdash; <a href="/batteria">batteria</a> &mdash; <a href="/segnale">segnale</a> &mdash; <a href="/immagini">componi immagine</a> &mdash; <a href="/pagine">pagine</a> &mdash; <a href="/api">API</a> &mdash; <a href="/update">aggiornamento firmware</a></p>
 <script>
 const f=document.getElementById('f'),b=document.getElementById('b'),p=document.getElementById('p'),s=document.getElementById('s'),br=document.getElementById('br');
 f.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(f),x=new XMLHttpRequest();
@@ -3199,9 +3205,9 @@ static const Rotta ROTTE[] = {
   { HTTP_POST, "/api/nodi/altitudine",  handleApiNodiAltitudine,     "quota per riportare la pressione al livello del mare", "m=metri" },
   { HTTP_GET,  "/api/nodi/giorni",      handleApiNodiGiorni,         "i giorni di CSV presenti sulla card per un nodo", "nodo=NOME" },
   { HTTP_GET,  "/api/nodi/anello",      handleApiNodiAnello,         "le 48 mezz'ore in RAM da cui il pannello disegna la curva del nodo (null dove manca il campione)", "nodo=NOME" },
-  { HTTP_GET,  "/api/nodi/scarica",     handleApiNodiScarica,        "il CSV di un giorno (ts_iso,ts_unix,fonte_ora,mac,seq,temp_c,hum_pct,press_hpa,batt_mv)", "nodo=NOME, d=AAAA-MM-GG" },
+  { HTTP_GET,  "/api/nodi/scarica",     handleApiNodiScarica,        "il CSV di un giorno (ts_iso,ts_unix,fonte_ora,mac,seq,temp_c,hum_pct,press_hpa,batt_mv,rssi_dbm; rssi_dbm da v105)", "nodo=NOME, d=AAAA-MM-GG" },
   { HTTP_GET,  "/api/nodi/riepilogo",   handleApiNodiRiepilogo,      "una riga per giorno CHIUSO: min/max/media di T, RH, pressione e rugiada, con campioni/attesi e buchi. La rugiada e' mediata campione per campione, non calcolata dalle medie", "nodo=NOME" },
-  { HTTP_GET,  "/api/nodi/serie",       handleApiNodiSerie,          "serie oraria concatenata su piu' giorni, DECIMATA a bordo in cesti con media/min/max: e' cio' che rende possibile un grafico multi-giorno senza far uscire 160 kB da un server sincrono", "nodo=NOME, da=AAAA-MM-GG, a=AAAA-MM-GG (max 14 giorni), punti=1..1000, v=0|1|2 (T|RH|P)" },
+  { HTTP_GET,  "/api/nodi/serie",       handleApiNodiSerie,          "serie oraria concatenata su piu' giorni, DECIMATA a bordo in cesti con media/min/max: e' cio' che rende possibile un grafico multi-giorno senza far uscire 160 kB da un server sincrono", "nodo=NOME, da=AAAA-MM-GG, a=AAAA-MM-GG (max 14 giorni), punti=1..1000, v=0|1|2|3|4 (T|RH|P|batteria mV|segnale dBm)" },
   { HTTP_POST, "/api/nodi/riepilogo/rifai", handleApiNodiRiepilogoRicalcola, "cancella il riepilogo e lo fa ricostruire (un giorno per giro): serve quando cambia il formato o si corregge un difetto, perche' una riga gia' scritta non viene mai riscritta", "nodo=NOME (assente = tutti)" },
 
   { HTTP_GET,  "/api/pannello",         handleApiPannello,           "elenco delle pagine, rotazione, ore di silenzio", "" },
@@ -3233,6 +3239,7 @@ static const Rotta ROTTE[] = {
   { HTTP_GET,  "/api",                  nullptr,                     "questo elenco, impaginato (sostituibile)", "" },
   { HTTP_GET,  "/analisi",             handleAnalisi,               "pagina di analisi dei riepiloghi giornalieri (sostituibile dalla card)", "" },
   { HTTP_GET,  "/batteria",            handleBatteria,              "la cella dei nodi a batteria: tensione adesso, consumo giorno per giorno, curva e autonomia (sostituibile dalla card)", "" },
+  { HTTP_GET,  "/segnale",             handleSegnale,               "il segnale con cui l'hub sente ogni nodo: adesso, curva, giorno per giorno e margine sopra il limite delle perdite (sostituibile dalla card, v105)", "" },
   { HTTP_GET,  "/pagine",               nullptr,                     "gestione delle pagine sostituibili (sempre nel firmware)", "" },
   { HTTP_POST, "/api/pagine/carica",    nullptr,                     "carica una pagina sulla card (multipart, campo 'pagina')", "nome=dashboard|pannello|immagini|api" },
   { HTTP_POST, "/api/pagine/ripristina",nullptr,                     "toglie la pagina dalla card: torna quella del firmware", "nome=..." },
@@ -3338,7 +3345,7 @@ scriverla. Serve a chi si costruisce le proprie pagine &mdash; vedi
 del resto dell&rsquo;interfaccia.</p>
 <div id="l">lettura&hellip;</div>
 <nav>
- <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a>
+ <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a><a href="/segnale">Segnale</a>
  <a href="/immagini">Componi immagine</a><a href="/pagine">Pagine</a>
  <a href="/api">API</a><a href="/update">Aggiorna firmware</a>
 </nav>
@@ -3378,6 +3385,7 @@ static const PaginaSost PAGINE_SOST[] = {
   { "api",       "/api",      "Elenco delle API",       API_PAGE      },
   { "analisi",   "/analisi",  "Analisi dei riepiloghi", ANALISI_PAGE  },
   { "batteria",  "/batteria", "Batteria dei nodi",      BATTERIA_PAGE },
+  { "segnale",   "/segnale",  "Segnale dei nodi",       SEGNALE_PAGE  },
 };
 static const int PAGINE_SOST_N = sizeof(PAGINE_SOST) / sizeof(PAGINE_SOST[0]);
 
@@ -3566,7 +3574,7 @@ la tua pagina &egrave; rotta, l&rsquo;interfaccia continua a funzionare.<br>
 Le rotte disponibili sono elencate in <a href="/api">API</a>.</p>
 <div id="l">lettura&hellip;</div>
 <nav>
- <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a>
+ <a href="/">Nodi</a><a href="/pannello">Pannello</a><a href="/analisi">Analisi</a><a href="/batteria">Batteria</a><a href="/segnale">Segnale</a>
  <a href="/immagini">Componi immagine</a><a href="/pagine">Pagine</a>
  <a href="/api">API</a><a href="/update">Aggiorna firmware</a>
 </nav>
