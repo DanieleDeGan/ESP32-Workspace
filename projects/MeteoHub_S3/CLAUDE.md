@@ -1853,6 +1853,15 @@ vede allo stesso modo — e in più dice qualcosa di utile quando funziona.
   - `tools/pannello_mock.py` la disegna anche lui, con le stesse soglie: se
     divergessero, il mock smetterebbe di essere un giudice e diventerebbe una
     seconda implementazione con opinioni proprie.
+- **Il segnale in testata, quattro barrette, sempre** (`v106`, 2026-12-22,
+  voce 51): `segLivello()`/`drawSegnale()` nel `.ino`, a `W - 72`, cioe' a
+  sinistra della batteria e nello **stesso punto** anche senza batteria, cosi'
+  le barrette dei nodi stanno in colonna. Soglie -60/-70/-80/-90 dBm sulla
+  **media** di `rssi_nodi` (peso 1/8) con isteresi di 3 dB; in `firmaValori()`
+  entra il livello, mai i dBm, per la stessa ragione delle tacche. Le spente
+  restano in contorno: a zero barrette il simbolo deve restare riconoscibile.
+  Le toglie solo il badge `MUTO`, che occupa quell'angolo. `segnale_livello`
+  in `/api/nodi` (con l'isteresi del vetro) e' cio' che legge il mock.
 - **La testata del nodo e' nome + filetto, non piu' una barra nera piena**
   (da `v38`). Il nero pieno e' cio' che si vede da piu' lontano, ma e' anche
   cio' che **imprime il vetro**: le due barre da sole facevano meta'

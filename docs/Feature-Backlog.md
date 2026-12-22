@@ -51,6 +51,16 @@ sono classificate "costo medio" e non "alto".
 
 ## Da fare
 
+### 51. Il segnale sul pannello, in barrette (2026-12-22) — SCRITTA (hub `v106`), compila, non ancora caricata
+**Cosa**: quattro barrette nella testata di ogni nodo, **sempre** (scelto
+dall'utente, contro la proposta di mostrarle solo col segnale debole), a
+sinistra della batteria e nello stesso punto anche sul nodo a muro, cosi' i
+nodi si confrontano in colonna. Valgono per la pagina nodi e per il dettaglio,
+che condividono la testata. Soglie -60/-70/-80/-90 dBm, sulla media mobile,
+isteresi 3 dB; in firma il **livello**, mai i dBm. Le toglie solo il badge
+MUTO. `segnale_livello` in `/api/nodi`, e `tools/pannello_mock.py` le disegna
+uguali.
+
 ### 50. La portata del segnale di ogni nodo, come la batteria (2026-12-22) — FATTA (hub `v105`, in servizio dal 22/12 10:29)
 **Il fatto**: dalla `v102` l'hub misura con che forza sente ogni nodo, ma ne
 tiene solo l'ultimo valore e una media, in RAM: dopo un riavvio si riparte da

@@ -534,7 +534,7 @@ def dati_prova(quanti=2, buchi=False, muto=False, fermo=False):
          "rugiada": 15.6, "humidex": 30.0, "acqua": 13.0,
          "ultimo": "16:47", "silenzio_s": 92, "intervallo_s": 299,
          "pacchetti": 425, "persi": 0, "riavvii": 1, "batteria_mv": 0,
-         "online": True, "ritardo": False, "ora_ultimo": 16.5, "serie": a},
+         "segnale_livello": 3, "online": True, "ritardo": False, "ora_ultimo": 16.5, "serie": a},
         {"nome": "Meteo-7EAE0C", "t": 27.53, "rh": 47.52, "p": 1018.04,
          "d": [0.2, 0.5, 0.6], "dp3h": -0.81, "trend": 4,
          "trend_parola": "in lieve discesa",
@@ -543,7 +543,7 @@ def dati_prova(quanti=2, buchi=False, muto=False, fermo=False):
          "ultimo": "16:45" if not muto else "14:02",
          "silenzio_s": 214 if not muto else 9840, "intervallo_s": 299,
          "pacchetti": 424, "persi": 0, "riavvii": 0, "batteria_mv": 0,
-         "online": not muto, "ritardo": False, "ora_ultimo": 16.5, "serie": b},
+         "segnale_livello": 4, "online": not muto, "ritardo": False, "ora_ultimo": 16.5, "serie": b},
         {"nome": "Cantina", "t": 18.2, "rh": 62.0, "p": 1017.1,
          "d": [-0.1, -0.2, 0.0], "dp3h": -0.8, "trend": 4,
          "trend_parola": "in lieve discesa",
@@ -551,7 +551,7 @@ def dati_prova(quanti=2, buchi=False, muto=False, fermo=False):
          "rugiada": 10.7, "humidex": None, "acqua": 9.6,
          "ultimo": "16:44", "silenzio_s": 310, "intervallo_s": 300,
          "pacchetti": 288, "persi": 3, "riavvii": 0, "batteria_mv": 3980,
-         "online": True, "ritardo": False, "ora_ultimo": 16.5,
+         "segnale_livello": 1, "online": True, "ritardo": False, "ora_ultimo": 16.5,
          "serie": [None if v is None else v - 8.5 for v in SERIE_B]},
         {"nome": "Serra", "t": 31.8, "rh": 30.0, "p": None,
          "d": [1.2, 2.4, 3.1], "dp3h": None, "trend": 0,
@@ -559,7 +559,7 @@ def dati_prova(quanti=2, buchi=False, muto=False, fermo=False):
          "rugiada": 11.9, "humidex": 34.0, "acqua": 9.5,
          "ultimo": "16:40", "silenzio_s": 620, "intervallo_s": 300,
          "pacchetti": 96, "persi": 12, "riavvii": 2, "batteria_mv": 3610,
-         "online": True, "ritardo": True, "ora_ultimo": 16.5,
+         "segnale_livello": 0, "online": True, "ritardo": True, "ora_ultimo": 16.5,
          "serie": [None if v is None else v + 5.0 for v in SERIE_A]},
     ]
     return nodi[:quanti]
@@ -624,6 +624,17 @@ def drawBatteria(t, x, y, livello):
         t.fillRect(x + 3 + _tronca(utile * i, 5), y + 3, _tronca(utile, 5) - 1, H - 6)
 
 
+def drawSegnale(t, x, y, livello):
+    """Le quattro barrette del segnale (v106), come drawSegnale() nel .ino."""
+    for i in range(4):
+        h = 4 + 3 * i
+        bx, by = x + 6 * i, y + 13 - h
+        if i < livello:
+            t.fillRect(bx, by, 4, h)
+        else:
+            t.drawRect(bx, by, 4, h)
+
+
 def drawTestataNodo(t, n, y, h):
     t.setFont("FreeSansBold9pt7b")
     _bx, by, _bw, bh = t.getTextBounds(n["nome"])
@@ -648,6 +659,12 @@ def drawTestataNodo(t, n, y, h):
         liv = battLivello(n["batteria_mv"])
         if liv is not None:
             drawBatteria(t, t.width() - 42, y + _tronca(h - 13, 2), liv)
+
+    # Il segnale (v106): sempre, tranne col badge MUTO. Il LIVELLO arriva
+    # dalla scheda (`segnale_livello` in /api/nodi) con la sua isteresi, cosi'
+    # il confronto col vetro non dipende da una storia che qui non c'e'.
+    if n.get("online", True) and n.get("segnale_livello") is not None:
+        drawSegnale(t, t.width() - 72, y + _tronca(h - 13, 2), n["segnale_livello"])
 
 
 def drawDeltaTemp(t, d, yBase, xMax):
@@ -1127,6 +1144,7 @@ def _nodi_da_api(host):
             "silenzio_s": n.get("silenzio_s"), "intervallo_s": n.get("intervallo_s"),
             "persi": n.get("persi"), "riavvii": n.get("riavvii"),
             "batteria_mv": n.get("batteria_mv"),
+            "segnale_livello": n.get("segnale_livello"),
         }
         a = _api(host, "/api/nodi/anello?nodo=" + n["nome"].replace(" ", "%20"))
         loc = time.localtime(a["ts_ultimo"])

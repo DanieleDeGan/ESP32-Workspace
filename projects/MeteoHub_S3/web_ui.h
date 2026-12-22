@@ -117,6 +117,8 @@ float    app_marea_ampiezza();
 // per la stessa icona -- una terza copia in JavaScript sarebbe divergere
 // silenziosamente il giorno che si ritoccano.
 uint8_t app_batteria_livello(int indice, uint16_t mv);
+// Le barrette del segnale (0..4, 0xFF = mai sentito), come sul pannello (v106).
+uint8_t app_segnale_livello(int indice, const uint8_t mac[6]);
 
 // E le soglie stesse (mV, crescenti) con il margine d'isteresi, per la
 // stessa ragione: /api/nodi le esporta e la pagina /batteria ci disegna le

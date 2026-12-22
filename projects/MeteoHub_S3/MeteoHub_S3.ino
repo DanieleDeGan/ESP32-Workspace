@@ -246,7 +246,9 @@
 //       nome (SA_QUERY_TIMEOUT), che il core non conosce.
 // v105 (2026-12-22) — la portata del segnale di ogni nodo (voce 50): colonna
 //       rssi_dbm nel CSV dei nodi, /api/nodi/serie?v=4, pagina /segnale.
-static const char FW_VERSION[] = "v105";
+// v106 (2026-12-22) — il segnale in barrette nella testata di ogni nodo,
+//       pagina nodi e dettaglio (voce 51); segnale_livello in /api/nodi.
+static const char FW_VERSION[] = "v106";
 
 // ---------------------------------------------------------------------------
 // Hub ESP-NOW
@@ -1318,6 +1320,64 @@ static void drawBatteria(int16_t x, int16_t y, uint8_t livello)
     tela.fillRect(x + 3 + (utile * i) / 5, y + 3, (utile / 5) - 1, H - 6, GxEPD_BLACK);
 }
 
+// --- il segnale, in barrette (v106, voce 51) ------------------------------
+// Con che forza l'hub sente il nodo, sempre in testata accanto alla batteria.
+// Quattro barrette con le soglie di /nodi e /segnale (ottimo -60, buono -70,
+// discreto -80) piu' -90, il limite pratico delle perdite:
+//   4 barrette  >= -60 dBm   ottimo
+//   3           >= -70       buono
+//   2           >= -80       discreto
+//   1           >= -90       debole
+//   0            < -90       al limite: i pacchetti cominciano a perdersi
+// Sul vetro va il LIVELLO e mai i dBm: il segnale cambia di qualche dB a ogni
+// pacchetto, e in firma i numeri costerebbero un refresh completo da 2,2 s per
+// ridisegnare la stessa barretta. Per lo stesso motivo si parte dalla MEDIA
+// mobile (rssi_nodi, peso 1/8) e c'e' un'isteresi di 3 dB, come per la
+// batteria: un nodo appoggiato a una soglia non fa avanti e indietro.
+static const int8_t SEG_SOGLIE[4] = { -90, -80, -70, -60 };
+static const int8_t SEG_ISTERESI = 3;
+static uint8_t s_segLiv[REMOTE_MAX_NODES];
+static bool    s_segLivPronto = false;
+
+// 0xFF = la radio non ha ancora sentito il nodo: non si disegna niente.
+static uint8_t segLivello(int idx, const uint8_t mac[6])
+{
+  if (!s_segLivPronto) { memset(s_segLiv, 0xFF, sizeof(s_segLiv)); s_segLivPronto = true; }
+  int8_t ult = 0, med = 0; uint32_t eta = 0, cnt = 0;
+  if (!rssi_get(mac, &ult, &med, &eta, &cnt)) return 0xFF;
+
+  uint8_t liv = 0;
+  while (liv < 4 && med >= SEG_SOGLIE[liv]) liv++;
+  if (idx < 0 || idx >= REMOTE_MAX_NODES) return liv;
+
+  const uint8_t prec = s_segLiv[idx];
+  if (prec != 0xFF && prec != liv) {
+    // La soglia che si attraversa, come per la batteria.
+    const int soglia = SEG_SOGLIE[(liv > prec) ? prec : liv];
+    const bool sale   = (liv > prec) && (med >= soglia + SEG_ISTERESI);
+    const bool scende = (liv < prec) && (med + SEG_ISTERESI <= soglia);
+    if (!sale && !scende) liv = prec;
+  }
+  s_segLiv[idx] = liv;
+  return liv;
+}
+
+// Per /api/nodi: il web disegna lo stesso livello del vetro, isteresi compresa.
+uint8_t app_segnale_livello(int indice, const uint8_t mac[6]) { return segLivello(indice, mac); }
+
+// Quattro barrette che crescono, larghe 4 px con 2 di spazio, alte 4-13 px
+// sulla stessa base. Quelle spente restano in CONTORNO: una barretta che
+// sparisce del tutto farebbe sembrare il simbolo piu' corto, non piu' debole,
+// e con zero barrette non resterebbe niente da riconoscere.
+static void drawSegnale(int16_t x, int16_t y, uint8_t livello)
+{
+  for (uint8_t i = 0; i < 4; i++) {
+    const int16_t h = 4 + 3 * i, bx = x + 6 * i, by = y + 13 - h;
+    if (i < livello) tela.fillRect(bx, by, 4, h, GxEPD_BLACK);
+    else             tela.drawRect(bx, by, 4, h, GxEPD_BLACK);
+  }
+}
+
 // `indice` serve SOLO all'isteresi della batteria (che e' uno stato per nodo)
 // e ha un default: chi disegna una testata senza sapere l'indice non deve
 // inventarselo, e senza indice si perde l'isteresi, non il disegno.
@@ -1390,6 +1450,16 @@ static void drawTestataNodo(const RemoteNode& n, int16_t y, int16_t h, int indic
   else if (n.hasData && n.batteria_mv > 0) {
     const uint8_t liv = battLivello(indice, n.batteria_mv);
     if (liv != 0xFF) drawBatteria(W - 42, y + (h - 13) / 2, liv);
+  }
+
+  // Il segnale (v106) sta SEMPRE, a sinistra della batteria e sempre nello
+  // stesso punto, anche sul nodo a muro che la batteria non ce l'ha: cosi' le
+  // barrette dei nodi stanno in colonna e si confrontano a colpo d'occhio.
+  // Solo il badge MUTO lo toglie: occupa quell'angolo, e il segnale di un nodo
+  // che tace e' quello di prima che tacesse.
+  if (n.hasData && n.online) {
+    const uint8_t sl = segLivello(indice, n.mac);
+    if (sl != 0xFF) drawSegnale(W - 72, y + (h - 13) / 2, sl);
   }
 }
 
@@ -4120,6 +4190,8 @@ static uint32_t firmaValori()
     // millivolt in firma il rumore dell'ADC (+-10 mV) pagherebbe refresh
     // completi per ridisegnare pixel identici.
     firmaMescola(f, (int32_t)battLivello(i, n.batteria_mv));
+    // Il segnale, come LIVELLO (v106): stessa regola della batteria.
+    firmaMescola(f, (int32_t)segLivello(i, n.mac));
 
     // La rugiada NON entra piu' (v59): il blocco compatto era l'unico a
     // disegnarla e ora al suo posto c'e' la riga delle variazioni. Un valore

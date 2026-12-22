@@ -466,6 +466,14 @@ static void handleApiNodi() {
       if (liv == 0xFF) json += "null"; else json += String((int)liv);
       json += ',';
     }
+    // Le barrette del segnale (v106), con la stessa isteresi del vetro: le
+    // legge tools/pannello_mock.py per disegnare la testata come la scheda.
+    {
+      const uint8_t sl = app_segnale_livello(i, r.mac);
+      json += "\"segnale_livello\":";
+      if (sl == 0xFF) json += "null"; else json += String((int)sl);
+      json += ',';
+    }
     json += "\"seq\":"           + String(r.seq)         + ",";
     json += "\"pacchetti\":"     + String(r.pacchetti)   + ",";
     json += "\"persi\":"         + String(r.persi)       + ",";
